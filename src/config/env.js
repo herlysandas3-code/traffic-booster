@@ -1,0 +1,102 @@
+const path = require("path");
+const { z } = require("zod");
+
+require("dotenv").config({
+  path: path.resolve(__dirname, "../../.env")
+});
+
+function trimTrailingSlash(value) {
+  return value.replace(/\/+$/, "");
+}
+
+const schema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  HOST: z.string().min(1).default("127.0.0.1"),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  LOG_LEVEL: z
+    .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
+    .default("info"),
+
+  APP_URL: z.string().url().default("http://localhost:3000"),
+  DASHBOARD_URL: z.string().url().optional(),
+
+  DB_HOST: z.string().min(1).default("localhost"),
+  DB_PORT: z.coerce.number().int().min(1).max(65535).default(3306),
+  DB_NAME: z.string().min(1, "DB_NAME is required"),
+  DB_USER: z.string().min(1, "DB_USER is required"),
+  DB_PASSWORD: z.string().min(1, "DB_PASSWORD is required"),
+  DB_ALLOW_PUBLIC_KEY_RETRIEVAL: z.enum(["true", "false"]).default("false"),
+
+  GOOGLE_CLIENT_ID: z.string().optional().default(""),
+  GOOGLE_CLIENT_SECRET: z.string().optional().default(""),
+  GOOGLE_REDIRECT_URI: z.string().url().optional(),
+
+  TOKEN_ENCRYPTION_KEY: z
+    .string()
+    .min(1, "TOKEN_ENCRYPTION_KEY is required"),
+
+  AUTO_PUBLISH: z.enum(["true", "false"]).default("false"),
+  DAILY_AI_BUDGET_USD: z.coerce.number().min(0).default(1)
+});
+
+const parsed = schema.safeParse(process.env);
+
+if (!parsed.success) {
+  const details = parsed.error.issues
+    .map((issue) => `${issue.path.join(".") || "env"}: ${issue.message}`)
+    .join("; ");
+  throw new Error(`Invalid environment configuration: ${details}`);
+}
+
+const raw = parsed.data;
+const appUrl = trimTrailingSlash(raw.APP_URL);
+const dashboardUrl = trimTrailingSlash(raw.DASHBOARD_URL || appUrl);
+
+function decodeEncryptionKey(value) {
+  const key = /^[0-9a-fA-F]{64}$/.test(value)
+    ? Buffer.from(value, "hex")
+    : Buffer.from(value, "base64");
+
+  if (key.length !== 32) {
+    throw new Error(
+      "TOKEN_ENCRYPTION_KEY must be 32 bytes, encoded as base64 or 64 hex characters."
+    );
+  }
+  return key;
+}
+
+const googleClientId = raw.GOOGLE_CLIENT_ID.trim();
+const googleClientSecret = raw.GOOGLE_CLIENT_SECRET.trim();
+const googleConfigured = Boolean(googleClientId && googleClientSecret);
+const googleRedirectUri =
+  raw.GOOGLE_REDIRECT_URI ||
+  `${appUrl}/api/integrations/blogger/callback`;
+
+module.exports = {
+  NODE_ENV: raw.NODE_ENV,
+  IS_PRODUCTION: raw.NODE_ENV === "production",
+  HOST: raw.HOST,
+  PORT: raw.PORT,
+  LOG_LEVEL: raw.LOG_LEVEL,
+
+  APP_URL: appUrl,
+  DASHBOARD_URL: dashboardUrl,
+
+  DB_HOST: raw.DB_HOST,
+  DB_PORT: raw.DB_PORT,
+  DB_NAME: raw.DB_NAME,
+  DB_USER: raw.DB_USER,
+  DB_PASSWORD: raw.DB_PASSWORD,
+  DB_ALLOW_PUBLIC_KEY_RETRIEVAL: raw.DB_ALLOW_PUBLIC_KEY_RETRIEVAL === "true",
+
+  GOOGLE_CLIENT_ID: googleClientId,
+  GOOGLE_CLIENT_SECRET: googleClientSecret,
+  GOOGLE_REDIRECT_URI: googleRedirectUri,
+  GOOGLE_BLOGGER_SCOPE: "https://www.googleapis.com/auth/blogger",
+  googleConfigured,
+
+  TOKEN_ENCRYPTION_KEY: decodeEncryptionKey(raw.TOKEN_ENCRYPTION_KEY),
+
+  AUTO_PUBLISH: raw.AUTO_PUBLISH === "true",
+  DAILY_AI_BUDGET_USD: raw.DAILY_AI_BUDGET_USD
+};

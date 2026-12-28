@@ -1,0 +1,29 @@
+{
+  "name": "traffic-booster",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Traffic Booster - Phase 1 foundation for automated organic website growth",
+  "main": "app.js",
+  "scripts": {
+    "start": "node app.js",
+    "dev": "node --watch app.js",
+    "build:dashboard": "npm --prefix apps/dashboard run build",
+    "db:migrate": "node scripts/migrate.js",
+    "admin:create": "node scripts/create-admin.js",
+    "job:test": "node scripts/enqueue-test-job.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^16.4.7",
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.0.1",
+    "googleapis": "^150.0.1",
+    "helmet": "^8.1.0",
+    "mysql2": "^3.14.0",
+    "pino": "^9.7.0",
+    "zod": "^3.25.0"
+  }
+}

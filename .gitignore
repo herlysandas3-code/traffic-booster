@@ -1,0 +1,17 @@
+node_modules/
+.env
+.env.*
+!.env.example
+
+apps/dashboard/.next/
+apps/dashboard/out/
+apps/dashboard/next-env.d.ts
+
+storage/logs/*
+storage/temporary/*
+!storage/logs/.gitkeep
+!storage/temporary/.gitkeep
+
+npm-debug.log*
+*.log
+.DS_Store
