@@ -6,6 +6,10 @@
 #   bash <(curl -fsSL https://raw.githubusercontent.com/herlysandas3-code/traffic-booster/main/scripts/deploy-cpanel.sh)
 #
 # Safe to run again: it reuses the existing database, .env and Node.js app.
+#
+# On hosts where the local `uapi` command is blocked inside the CageFS jail
+# (for example Namecheap), the script asks for a cPanel API token instead.
+# Create one in cPanel: Security -> Manage API Tokens -> Create.
 set -euo pipefail
 
 CPUSER="$(id -un)"
@@ -13,6 +17,7 @@ HOME_DIR="/home/${CPUSER}"
 APP_ROOT="traffic-booster"
 APP_DIR="${HOME_DIR}/${APP_ROOT}"
 DOMAIN="traffic.softobit.com"
+CPANEL_HOST="https://softobit.com:2083"
 WANT_NODE_MAJOR="22"
 REPO="https://github.com/herlysandas3-code/traffic-booster.git"
 UAPI="/usr/local/cpanel/bin/uapi"
@@ -32,17 +37,37 @@ random_password() {
   openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 28
 }
 
-# uapi only accepts --user when it runs as root. As the cPanel user, it acts on
-# the current account. Keep stderr so failures are visible in the output.
+# uapi CLI only accepts --user when it runs as root. As the cPanel user, it acts
+# on the current account.
 UAPI_ARGS=(--output=json)
 if [ "$(id -u)" -eq 0 ]; then
   UAPI_ARGS+=(--user="$CPUSER")
 fi
-uapi_json() {
-  "$UAPI" "${UAPI_ARGS[@]}" "$@" 2>&1 || true
+
+CPANEL_TOKEN="${CPANEL_TOKEN:-}"
+API_MODE="cli"
+
+# Call a UAPI function. Arguments are key=value pairs. Output goes to stdout.
+api() {
+  local module="$1" func="$2"
+  shift 2
+  if [ "$API_MODE" = "cli" ]; then
+    "$UAPI" "${UAPI_ARGS[@]}" "$module" "$func" "$@" 2>&1 || true
+  else
+    local args=()
+    local kv
+    for kv in "$@"; do
+      args+=(--data-urlencode "$kv")
+    done
+    curl -sS -m 60 -H "Authorization: cpanel ${CPUSER}:${CPANEL_TOKEN}" \
+      "${CPANEL_HOST}/execute/${module}/${func}" "${args[@]}" 2>&1 || true
+  fi
 }
+
+api_ok() { printf '%s' "$1" | grep -q '"status":1'; }
+
 # Print the first value of "key":"...suffix..." in uapi JSON output.
-uapi_value() {
+api_value() {
   printf '%s' "$1" | grep -oE "\"$2\":\"[A-Za-z0-9_]*$3\"" | head -n1 | cut -d'"' -f4 || true
 }
 
@@ -69,32 +94,58 @@ fi
 [ -n "$TOKEN_ENCRYPTION_KEY" ] || die "TOKEN_ENCRYPTION_KEY is empty in .env"
 
 say "Step 3/9: Create MySQL database and user"
+# Check if the local uapi CLI works. In CageFS jails it usually does not.
+PROBE="$(api Mysql list_databases)"
+if ! api_ok "$PROBE"; then
+  echo "The local uapi command is blocked on this host (CageFS jail)."
+  echo "The script will use your cPanel API token over HTTPS instead."
+  echo "Create a token now: cPanel -> Security -> Manage API Tokens -> Create."
+  echo "You can remove the token after the deployment is done."
+  if [ -z "$CPANEL_TOKEN" ]; then
+    read -r -s -p "cPanel API token: " CPANEL_TOKEN
+    echo
+  fi
+  CPANEL_TOKEN="$(printf '%s' "$CPANEL_TOKEN" | tr -d '[:space:]')"
+  [ -n "$CPANEL_TOKEN" ] || die "The API token is empty."
+  API_MODE="http"
+  PROBE="$(api Mysql list_databases)"
+  api_ok "$PROBE" || die "The API token did not work. Output: ${PROBE}"
+fi
+
 # cPanel may or may not add the account prefix automatically. Try both, then
 # look up the real names with list_databases / list_users.
-MYSQL_ERR=""
-DBS_JSON="$(uapi_json Mysql list_databases)"
-DB_NAME="$(uapi_value "$DBS_JSON" database trafficbooster)"
+DB_NAME="$(api_value "$PROBE" database trafficbooster)"
 if [ -z "$DB_NAME" ]; then
-  MYSQL_ERR="$(uapi_json Mysql create_database name="${CPUSER}_trafficbooster")"
-  MYSQL_ERR="${MYSQL_ERR} $(uapi_json Mysql create_database name=trafficbooster)"
-  DBS_JSON="$(uapi_json Mysql list_databases)"
-  DB_NAME="$(uapi_value "$DBS_JSON" database trafficbooster)"
+  MYSQL_ERR="$(api Mysql create_database name=trafficbooster)"
+  DBS_JSON="$(api Mysql list_databases)"
+  DB_NAME="$(api_value "$DBS_JSON" database trafficbooster)"
+  if [ -z "$DB_NAME" ]; then
+    MYSQL_ERR="${MYSQL_ERR} $(api Mysql create_database name="${CPUSER}_trafficbooster")"
+    DBS_JSON="$(api Mysql list_databases)"
+    DB_NAME="$(api_value "$DBS_JSON" database trafficbooster)"
+  fi
 fi
-[ -n "$DB_NAME" ] || die "Could not create or find the MySQL database. Create: ${MYSQL_ERR} List: ${DBS_JSON}"
+[ -n "$DB_NAME" ] || die "Could not create or find the MySQL database. Create: ${MYSQL_ERR:-first try had no output} List: ${DBS_JSON}"
 
-USERS_JSON="$(uapi_json Mysql list_users)"
-DB_USER="$(uapi_value "$USERS_JSON" user tbadmin)"
+USERS_JSON="$(api Mysql list_users)"
+DB_USER="$(api_value "$USERS_JSON" user tbadmin)"
 if [ -z "$DB_USER" ]; then
-  MYSQL_ERR="$(uapi_json Mysql create_user name="${CPUSER}_tbadmin" password="${DB_PASSWORD}")"
-  MYSQL_ERR="${MYSQL_ERR} $(uapi_json Mysql create_user name=tbadmin password="${DB_PASSWORD}")"
-  USERS_JSON="$(uapi_json Mysql list_users)"
-  DB_USER="$(uapi_value "$USERS_JSON" user tbadmin)"
+  MYSQL_ERR="$(api Mysql create_user name=tbadmin password="${DB_PASSWORD}")"
+  USERS_JSON="$(api Mysql list_users)"
+  DB_USER="$(api_value "$USERS_JSON" user tbadmin)"
+  if [ -z "$DB_USER" ]; then
+    MYSQL_ERR="${MYSQL_ERR} $(api Mysql create_user name="${CPUSER}_tbadmin" password="${DB_PASSWORD}")"
+    USERS_JSON="$(api Mysql list_users)"
+    DB_USER="$(api_value "$USERS_JSON" user tbadmin)"
+  fi
 fi
-[ -n "$DB_USER" ] || die "Could not create or find the MySQL user. Create: ${MYSQL_ERR} List: ${USERS_JSON}"
+[ -n "$DB_USER" ] || die "Could not create or find the MySQL user. Create: ${MYSQL_ERR:-first try had no output} List: ${USERS_JSON}"
 
 # If the user already existed, make sure its password matches .env.
-uapi_json Mysql set_password user="$DB_USER" password="${DB_PASSWORD}" >/dev/null || true
-uapi_json Mysql set_privileges_on_database database="$DB_NAME" user="$DB_USER" privileges="ALL PRIVILEGES" >/dev/null
+PW_OUT="$(api Mysql set_password user="$DB_USER" password="${DB_PASSWORD}")"
+api_ok "$PW_OUT" || echo "Warning: could not reset the MySQL user password: ${PW_OUT}"
+PRIV_OUT="$(api Mysql set_privileges_on_database database="$DB_NAME" user="$DB_USER" privileges="ALL PRIVILEGES")"
+api_ok "$PRIV_OUT" || echo "Warning: could not set database privileges: ${PRIV_OUT}"
 echo "Database: ${DB_NAME}"
 echo "User:     ${DB_USER}"
 
@@ -172,15 +223,22 @@ say "Step 9/9: Start the app, add the cron job and request SSL"
 
 NODE_BIN="${VENV_BIN}/node"
 CRON_CMD="cd ${APP_DIR} && ${NODE_BIN} src/workers/cron-worker.js >> ${APP_DIR}/storage/logs/cron.log 2>&1"
-if crontab -l 2>/dev/null | grep -Fq "cron-worker.js"; then
+CRON_LIST="$(api Cron list_lines)"
+if printf '%s' "$CRON_LIST" | grep -Fq "cron-worker.js"; then
   echo "Cron job already exists."
 else
-  uapi_json Cron add_line minute='*/5' hour='*' day='*' month='*' weekday='*' command="$CRON_CMD" >/dev/null
-  echo "Cron job added (every 5 minutes)."
+  CRON_OUT="$(api Cron add_line minute='*/5' hour='*' day='*' month='*' weekday='*' command="$CRON_CMD")"
+  if api_ok "$CRON_OUT"; then
+    echo "Cron job added (every 5 minutes)."
+  else
+    echo "Warning: could not add the cron job: ${CRON_OUT}"
+    echo "Add it by hand in cPanel -> Cron Jobs: every 5 minutes, command:"
+    echo "  ${CRON_CMD}"
+  fi
 fi
 
-uapi_json SSL start_autossl_check >/dev/null || true
-echo "AutoSSL check requested."
+SSL_OUT="$(api SSL start_autossl_check)"
+api_ok "$SSL_OUT" || echo "(AutoSSL check was not accepted. SSL may need to be started in cPanel.)"
 
 say "Health check"
 sleep 3
