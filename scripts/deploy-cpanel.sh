@@ -32,8 +32,18 @@ random_password() {
   openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 28
 }
 
+# uapi only accepts --user when it runs as root. As the cPanel user, it acts on
+# the current account. Keep stderr so failures are visible in the output.
+UAPI_ARGS=(--output=json)
+if [ "$(id -u)" -eq 0 ]; then
+  UAPI_ARGS+=(--user="$CPUSER")
+fi
 uapi_json() {
-  "$UAPI" --user="$CPUSER" --output=json "$@" 2>/dev/null || true
+  "$UAPI" "${UAPI_ARGS[@]}" "$@" 2>&1 || true
+}
+# Print the first value of "key":"...suffix..." in uapi JSON output.
+uapi_value() {
+  printf '%s' "$1" | grep -oE "\"$2\":\"[A-Za-z0-9_]*$3\"" | head -n1 | cut -d'"' -f4 || true
 }
 
 say "Step 1/9: Clone or update the project in ${APP_DIR}"
@@ -61,25 +71,26 @@ fi
 say "Step 3/9: Create MySQL database and user"
 # cPanel may or may not add the account prefix automatically. Try both, then
 # look up the real names with list_databases / list_users.
-uapi_json Mysql create_database name=trafficbooster >/dev/null
+MYSQL_ERR=""
 DBS_JSON="$(uapi_json Mysql list_databases)"
-DB_NAME="$(printf '%s' "$DBS_JSON" | grep -oE '[A-Za-z0-9_]*trafficbooster' | head -n1 || true)"
+DB_NAME="$(uapi_value "$DBS_JSON" database trafficbooster)"
 if [ -z "$DB_NAME" ]; then
-  uapi_json Mysql create_database name="${CPUSER}_trafficbooster" >/dev/null
+  MYSQL_ERR="$(uapi_json Mysql create_database name="${CPUSER}_trafficbooster")"
+  MYSQL_ERR="${MYSQL_ERR} $(uapi_json Mysql create_database name=trafficbooster)"
   DBS_JSON="$(uapi_json Mysql list_databases)"
-  DB_NAME="$(printf '%s' "$DBS_JSON" | grep -oE '[A-Za-z0-9_]*trafficbooster' | head -n1 || true)"
+  DB_NAME="$(uapi_value "$DBS_JSON" database trafficbooster)"
 fi
-[ -n "$DB_NAME" ] || die "Could not create or find the MySQL database. Output: $(uapi_json Mysql list_databases)"
+[ -n "$DB_NAME" ] || die "Could not create or find the MySQL database. Create: ${MYSQL_ERR} List: ${DBS_JSON}"
 
-uapi_json Mysql create_user name=tbadmin password="${DB_PASSWORD}" >/dev/null
 USERS_JSON="$(uapi_json Mysql list_users)"
-DB_USER="$(printf '%s' "$USERS_JSON" | grep -oE '[A-Za-z0-9_]*tbadmin' | head -n1 || true)"
+DB_USER="$(uapi_value "$USERS_JSON" user tbadmin)"
 if [ -z "$DB_USER" ]; then
-  uapi_json Mysql create_user name="${CPUSER}_tbadmin" password="${DB_PASSWORD}" >/dev/null
+  MYSQL_ERR="$(uapi_json Mysql create_user name="${CPUSER}_tbadmin" password="${DB_PASSWORD}")"
+  MYSQL_ERR="${MYSQL_ERR} $(uapi_json Mysql create_user name=tbadmin password="${DB_PASSWORD}")"
   USERS_JSON="$(uapi_json Mysql list_users)"
-  DB_USER="$(printf '%s' "$USERS_JSON" | grep -oE '[A-Za-z0-9_]*tbadmin' | head -n1 || true)"
+  DB_USER="$(uapi_value "$USERS_JSON" user tbadmin)"
 fi
-[ -n "$DB_USER" ] || die "Could not create or find the MySQL user. Output: $(uapi_json Mysql list_users)"
+[ -n "$DB_USER" ] || die "Could not create or find the MySQL user. Create: ${MYSQL_ERR} List: ${USERS_JSON}"
 
 # If the user already existed, make sure its password matches .env.
 uapi_json Mysql set_password user="$DB_USER" password="${DB_PASSWORD}" >/dev/null || true
