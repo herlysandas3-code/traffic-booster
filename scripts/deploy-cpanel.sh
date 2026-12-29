@@ -198,8 +198,8 @@ echo "Using node: $(command -v node) ($(node -v))"
 
 say "Step 6/9: Install dependencies and build the dashboard"
 cd "$APP_DIR"
-npm ci --no-audit --no-fund || npm install --no-audit --no-fund
-npm --prefix apps/dashboard ci --no-audit --no-fund || npm --prefix apps/dashboard install --no-audit --no-fund
+npm ci --include=dev --no-audit --no-fund || npm install --include=dev --no-audit --no-fund
+npm --prefix apps/dashboard ci --include=dev --no-audit --no-fund || npm --prefix apps/dashboard install --include=dev --no-audit --no-fund
 npm run build:dashboard
 [ -f "$APP_DIR/apps/dashboard/out/index.html" ] || die "Dashboard build did not create apps/dashboard/out/index.html"
 
