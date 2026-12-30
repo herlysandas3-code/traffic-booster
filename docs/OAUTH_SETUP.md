@@ -247,6 +247,24 @@ today. GA4 syncs end yesterday.
 | `oauth_failed` | Missing API, wrong redirect URI, or scope not allowed on the consent screen. | Enable the three APIs, add both redirect URIs and the two scopes, then retry. |
 | Sync job completes with 0 rows | The property has no data in the last 90 days. | Check the property in Search Console or GA4, then sync again. |
 
+## 11. Phase 3: keyword research and competitors
+
+Phase 3 needs no new Google API, scope, redirect URI or `.env` value.
+
+- The Search Console sync (`search_console.sync`) now also stores daily rows
+  per query, page and country for the last 28 days, with the same
+  `webmasters.readonly` scope. Query rows older than 90 days are removed.
+- The keyword analysis (`research.analyze`) reads only stored rows from the
+  local database. It makes no Google API call.
+- Competitor research does not use Google at all. It reads public post lists
+  (Blogger JSON feed, WordPress REST list, RSS feed or sitemap) of domains
+  you add in the dashboard.
+
+After the Phase 3 update, click **Sync now** on the Search Console card once so
+query rows exist, wait for the cron worker, then click **Run analysis** in the
+Keyword opportunities panel. After that the cron worker runs the analysis
+automatically once a day while Search Console is connected.
+
 ## Official references
 
 - Blogger API v3: <https://developers.google.com/blogger/docs/3.0/using>

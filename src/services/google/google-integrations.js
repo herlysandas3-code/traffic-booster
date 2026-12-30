@@ -182,14 +182,19 @@ async function markSynced(integrationId, syncInfo) {
   );
   const metadata = parseMetadata(rows[0] && rows[0].metadata);
   const now = new Date();
+  const lastSync = {
+    at: now.toISOString(),
+    rows: Number(syncInfo.rows || 0),
+    from: syncInfo.from || null,
+    to: syncInfo.to || null
+  };
+  if (syncInfo.queries !== undefined) {
+    // Phase 3: Search Console query rows stored for keyword research.
+    lastSync.queries = Number(syncInfo.queries || 0);
+  }
   const next = {
     ...metadata,
-    lastSync: {
-      at: now.toISOString(),
-      rows: Number(syncInfo.rows || 0),
-      from: syncInfo.from || null,
-      to: syncInfo.to || null
-    }
+    lastSync
   };
 
   await pool.query(

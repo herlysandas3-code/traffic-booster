@@ -11,6 +11,10 @@ const {
   syncGa4,
   importBloggerPosts
 } = require("../services/google/google-sync.service");
+const { analyzeSite } = require("../services/research/research.service");
+const {
+  fetchCompetitorPosts
+} = require("../services/research/competitor.service");
 
 async function writeJobLog(job, agentName, message, context = {}) {
   await pool.query(
@@ -22,9 +26,10 @@ async function writeJobLog(job, agentName, message, context = {}) {
 }
 
 /**
- * Handlers are read-only in Phase 2: test jobs, Google report syncs and the
- * existing Blogger content import. AI, content and publishing handlers arrive
- * in later phases. AUTO_PUBLISH stays disabled.
+ * Handlers are read-only in Phase 3: test jobs, Google report and query syncs,
+ * the existing Blogger content import, keyword analysis and competitor public
+ * post fetch. AI, content and publishing handlers arrive in later phases.
+ * AUTO_PUBLISH stays disabled.
  */
 const handlers = {
   "system.noop": async (job) => {
@@ -69,6 +74,34 @@ const handlers = {
     return {
       message: "Existing Blogger post import completed.",
       rows: result.rows
+    };
+  },
+
+  "research.analyze": async (job) => {
+    const result = await analyzeSite(job.payload.siteId);
+    await writeJobLog(
+      job,
+      "research",
+      `Keyword research analysis completed. ${result.keywords} keywords scored, ${result.opportunities} opportunities stored. No website content was changed.`,
+      result
+    );
+    return {
+      message: "Keyword research analysis completed.",
+      ...result
+    };
+  },
+
+  "competitors.fetch": async (job) => {
+    const result = await fetchCompetitorPosts(job.payload.competitorId);
+    await writeJobLog(
+      job,
+      "research",
+      `Competitor public post list fetched for ${result.domain}. ${result.posts} posts stored (read-only, public feed or sitemap).`,
+      result
+    );
+    return {
+      message: `Competitor posts fetched for ${result.domain}.`,
+      ...result
     };
   }
 };

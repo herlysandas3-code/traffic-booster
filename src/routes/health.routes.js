@@ -8,8 +8,8 @@ router.get("/", async (req, res) => {
   const base = {
     success: true,
     application: "Traffic Booster",
-    version: "1.1.0",
-    phase: 2,
+    version: "1.2.0",
+    phase: 3,
     autoPublish: false,
     timestamp: new Date().toISOString()
   };

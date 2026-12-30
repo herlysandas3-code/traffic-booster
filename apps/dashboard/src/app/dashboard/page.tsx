@@ -13,6 +13,7 @@ import type {
   AnalyticsReport,
   CountryRow,
   Overview,
+  ResearchReport,
   SiteTestResult,
   User
 } from "@/lib/types";
@@ -148,12 +149,47 @@ function targetBadge(row: CountryRow): boolean {
   return row.target;
 }
 
+const OPPORTUNITY_TYPE_LABELS: Record<string, string> = {
+  striking_distance: "Striking distance",
+  low_ctr: "Low CTR",
+  content_gap: "Content gap",
+  market_gap: "Market gap"
+};
+
+function opportunityTypeLabel(type: string): string {
+  return OPPORTUNITY_TYPE_LABELS[type] || type;
+}
+
+function formatScore(value: number | undefined): string {
+  return (Number(value) || 0).toFixed(1);
+}
+
+function opportunityStatusClass(status: string): string {
+  if (status === "planned") {
+    return "job-status-running";
+  }
+  if (status === "ignored") {
+    return "job-status-failed";
+  }
+  if (status === "done") {
+    return "job-status-completed";
+  }
+  return "job-status-pending";
+}
+
 export default function DashboardPage() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [data, setData] = useState<Overview | null>(null);
   const [report, setReport] = useState<AnalyticsReport | null>(null);
   const [reportDays, setReportDays] = useState(28);
+  const [research, setResearch] = useState<ResearchReport | null>(null);
+  const [researchType, setResearchType] = useState("all");
+  const [researchCountry, setResearchCountry] = useState("all");
+  const [researchStatus, setResearchStatus] = useState("active");
+  const [competitorDomain, setCompetitorDomain] = useState("");
+  const [competitorLabel, setCompetitorLabel] = useState("");
+  const [addingCompetitor, setAddingCompetitor] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -180,6 +216,27 @@ export default function DashboardPage() {
     );
     setReport(result);
   }, []);
+
+  const loadResearch = useCallback(
+    async (filters?: { type?: string; country?: string; status?: string }) => {
+      const type = filters?.type ?? researchType;
+      const country = filters?.country ?? researchCountry;
+      const status = filters?.status ?? researchStatus;
+      const params = new URLSearchParams();
+      if (type && type !== "all") {
+        params.set("type", type);
+      }
+      if (country && country !== "all") {
+        params.set("country", country);
+      }
+      params.set("status", status || "active");
+      const result = await api<ResearchReport>(
+        `/api/research/report?${params.toString()}`
+      );
+      setResearch(result);
+    },
+    [researchType, researchCountry, researchStatus]
+  );
 
   useEffect(() => {
     setOrigin(window.location.origin);
@@ -244,13 +301,15 @@ export default function DashboardPage() {
           return;
         }
         setUser(me.user);
-        const [overview, analytics] = await Promise.all([
+        const [overview, analytics, researchReport] = await Promise.all([
           api<Overview>("/api/overview"),
-          api<AnalyticsReport>("/api/analytics/report?days=28")
+          api<AnalyticsReport>("/api/analytics/report?days=28"),
+          api<ResearchReport>("/api/research/report?status=active")
         ]);
         if (active) {
           setData(overview);
           setReport(analytics);
+          setResearch(researchReport);
         }
       } catch (caught) {
         if (caught instanceof ApiError && caught.status === 401) {
@@ -283,6 +342,7 @@ export default function DashboardPage() {
     try {
       await loadOverview();
       await loadReport(reportDays);
+      await loadResearch();
       setNotice({ tone: "info", text: "Dashboard data refreshed." });
     } catch (caught) {
       setError(
@@ -398,6 +458,7 @@ export default function DashboardPage() {
       setNotice({ tone: "info", text: result.message || "Request queued." });
       await loadOverview();
       await loadReport(reportDays);
+      await loadResearch();
     } catch (caught) {
       setNotice({
         tone: "error",
@@ -434,6 +495,173 @@ export default function DashboardPage() {
       });
     } finally {
       setQueuing(false);
+    }
+  }
+
+  async function handleResearchFilter(next: {
+    type?: string;
+    country?: string;
+    status?: string;
+  }) {
+    if (next.type !== undefined) {
+      setResearchType(next.type);
+    }
+    if (next.country !== undefined) {
+      setResearchCountry(next.country);
+    }
+    if (next.status !== undefined) {
+      setResearchStatus(next.status);
+    }
+    try {
+      await loadResearch(next);
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError
+          ? caught.message
+          : "Could not load keyword research for these filters."
+      );
+    }
+  }
+
+  async function handleAnalyzeOpportunities() {
+    setBusy("analyze");
+    setNotice(null);
+    try {
+      const result = await api<{ message?: string }>("/api/research/analyze", {
+        method: "POST"
+      });
+      setNotice({
+        tone: "info",
+        text: result.message || "Keyword research analysis queued."
+      });
+      await loadOverview();
+    } catch (caught) {
+      setNotice({
+        tone: "error",
+        text:
+          caught instanceof ApiError
+            ? caught.message
+            : "The keyword research analysis could not be queued."
+      });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleAddCompetitor(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (addingCompetitor) {
+      return;
+    }
+    setAddingCompetitor(true);
+    setNotice(null);
+    try {
+      const result = await api<{ message?: string }>("/api/research/competitors", {
+        method: "POST",
+        body: JSON.stringify({
+          domain: competitorDomain.trim(),
+          label: competitorLabel.trim()
+        })
+      });
+      setCompetitorDomain("");
+      setCompetitorLabel("");
+      setNotice({
+        tone: "info",
+        text: result.message || "Competitor added."
+      });
+      await loadOverview();
+      await loadResearch();
+    } catch (caught) {
+      setNotice({
+        tone: "error",
+        text:
+          caught instanceof ApiError
+            ? caught.message
+            : "The competitor could not be added."
+      });
+    } finally {
+      setAddingCompetitor(false);
+    }
+  }
+
+  async function handleFetchCompetitor(competitorId: number) {
+    setBusy(`competitor-${competitorId}`);
+    setNotice(null);
+    try {
+      const result = await api<{ message?: string }>(
+        `/api/research/competitors/${competitorId}/fetch`,
+        { method: "POST" }
+      );
+      setNotice({
+        tone: "info",
+        text: result.message || "Competitor fetch queued."
+      });
+      await loadOverview();
+    } catch (caught) {
+      setNotice({
+        tone: "error",
+        text:
+          caught instanceof ApiError
+            ? caught.message
+            : "The competitor fetch could not be queued."
+      });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleRemoveCompetitor(competitorId: number) {
+    setBusy(`competitor-${competitorId}`);
+    setNotice(null);
+    try {
+      const result = await api<{ message?: string }>(
+        `/api/research/competitors/${competitorId}`,
+        { method: "DELETE" }
+      );
+      setNotice({
+        tone: "info",
+        text: result.message || "Competitor removed."
+      });
+      await loadResearch();
+    } catch (caught) {
+      setNotice({
+        tone: "error",
+        text:
+          caught instanceof ApiError
+            ? caught.message
+            : "The competitor could not be removed."
+      });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleOpportunityStatus(opportunityId: number, status: string) {
+    setBusy(`opportunity-${opportunityId}`);
+    setNotice(null);
+    try {
+      const result = await api<{ message?: string }>(
+        `/api/research/opportunities/${opportunityId}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ status })
+        }
+      );
+      setNotice({
+        tone: "info",
+        text: result.message || "Opportunity updated."
+      });
+      await loadResearch();
+    } catch (caught) {
+      setNotice({
+        tone: "error",
+        text:
+          caught instanceof ApiError
+            ? caught.message
+            : "The opportunity could not be updated."
+      });
+    } finally {
+      setBusy(null);
     }
   }
 
@@ -519,6 +747,15 @@ export default function DashboardPage() {
           <a className="side-link" href="#analytics">
             Search &amp; analytics
           </a>
+          <a className="side-link" href="#research">
+            Keyword opportunities
+          </a>
+          <a className="side-link" href="#topics">
+            Topics &amp; markets
+          </a>
+          <a className="side-link" href="#competitors">
+            Competitors
+          </a>
           <a className="side-link" href="#google">
             Google integrations
           </a>
@@ -539,10 +776,10 @@ export default function DashboardPage() {
         <div className="sidebar-foot">
           <div className="phase-box">
             <span>Current phase</span>
-            <strong>Phase 2 &middot; Google insights</strong>
+            <strong>Phase 3 &middot; Research engine</strong>
             <p>
-              Search Console, GA4, existing content import and country
-              reporting.
+              Keyword opportunities, topic clusters, market gaps and
+              competitor topics from real Search Console data.
             </p>
           </div>
 
@@ -868,6 +1105,536 @@ export default function DashboardPage() {
               </p>
             </>
           )}
+        </section>
+
+        <section className="panel research-panel" id="research">
+          <div className="panel-head">
+            <div>
+              <p className="eyebrow eyebrow-dark">
+                Keyword research &amp; opportunity scoring
+              </p>
+              <h2>Keyword opportunities</h2>
+            </div>
+            <div className="button-row">
+              <button
+                className="button button-primary"
+                type="button"
+                onClick={handleAnalyzeOpportunities}
+                disabled={!research?.connected || busy === "analyze"}
+              >
+                {busy === "analyze" ? "Queuing..." : "Run analysis"}
+              </button>
+            </div>
+          </div>
+
+          <p className="panel-copy">
+            Every opportunity comes from real Search Console queries (last 28
+            days), matched against your imported post inventory and public
+            competitor post lists. Scores are simple, visible rules. They are
+            not Google data and they do not promise rankings.
+          </p>
+
+          {!research ? (
+            <p className="panel-copy">Research data is loading...</p>
+          ) : (
+            <>
+              <dl className="detail-list content-summary">
+                <div>
+                  <dt>Keywords indexed</dt>
+                  <dd>{formatNumber(research.keywordsIndexed)}</dd>
+                </div>
+                <div>
+                  <dt>Opportunities</dt>
+                  <dd>{formatNumber(research.summary.opportunities)}</dd>
+                </div>
+                <div>
+                  <dt>Planned</dt>
+                  <dd>{formatNumber(research.summary.planned)}</dd>
+                </div>
+                <div>
+                  <dt>Last analysis</dt>
+                  <dd>{formatDate(research.lastAnalysisAt)}</dd>
+                </div>
+              </dl>
+
+              {!research.connected ? (
+                <div className="setup-callout">
+                  <strong>Connect Search Console to start keyword research</strong>
+                  <p>
+                    Query data comes from Search Console. Connect it in Google
+                    integrations, click Sync now, wait for the cron worker,
+                    then run the analysis.
+                  </p>
+                </div>
+              ) : research.keywordsIndexed === 0 ? (
+                <p className="mini-note">
+                  No query rows stored yet. Click Sync now on the Search Console
+                  card, wait for the cron worker, then click Run analysis.
+                </p>
+              ) : null}
+
+              <div className="filter-row">
+                <label className="range-field">
+                  <span>Type</span>
+                  <select
+                    value={researchType}
+                    onChange={(event) =>
+                      handleResearchFilter({ type: event.target.value })
+                    }
+                    aria-label="Opportunity type"
+                  >
+                    <option value="all">All types</option>
+                    <option value="striking_distance">Striking distance</option>
+                    <option value="low_ctr">Low CTR</option>
+                    <option value="content_gap">Content gap</option>
+                    <option value="market_gap">Market gap</option>
+                  </select>
+                </label>
+                <label className="range-field">
+                  <span>Country</span>
+                  <select
+                    value={researchCountry}
+                    onChange={(event) =>
+                      handleResearchFilter({ country: event.target.value })
+                    }
+                    aria-label="Country filter"
+                  >
+                    <option value="all">All countries</option>
+                    <option value="US">United States (target)</option>
+                    <option value="GB">United Kingdom (target)</option>
+                    <option value="CA">Canada (target)</option>
+                    <option value="AU">Australia (target)</option>
+                    {research.markets
+                      .filter((market) => !market.target)
+                      .map((market) => (
+                        <option key={market.code} value={market.code}>
+                          {market.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <label className="range-field">
+                  <span>Status</span>
+                  <select
+                    value={researchStatus}
+                    onChange={(event) =>
+                      handleResearchFilter({ status: event.target.value })
+                    }
+                    aria-label="Opportunity status"
+                  >
+                    <option value="active">Active (new + planned)</option>
+                    <option value="new">New</option>
+                    <option value="planned">Planned</option>
+                    <option value="ignored">Ignored</option>
+                    <option value="done">Done</option>
+                    <option value="all">All</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="table-wrap">
+                <table className="job-table">
+                  <thead>
+                    <tr>
+                      <th>Keyword</th>
+                      <th>Type</th>
+                      <th>Country</th>
+                      <th>Intent</th>
+                      <th>Impressions</th>
+                      <th>Clicks</th>
+                      <th>CTR</th>
+                      <th>Pos.</th>
+                      <th>Score</th>
+                      <th>Status</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {research.opportunities.length === 0 ? (
+                      <tr>
+                        <td className="empty-cell" colSpan={11}>
+                          No opportunities match these filters yet. Sync Search
+                          Console, click Run analysis, wait for the cron worker,
+                          then refresh.
+                        </td>
+                      </tr>
+                    ) : (
+                      research.opportunities.map((item) => (
+                        <tr key={item.id}>
+                          <td>
+                            <span className="opportunity-keyword">
+                              <strong>{item.keyword}</strong>
+                              {item.page ? (
+                                <a
+                                  className="post-link"
+                                  href={item.page}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                >
+                                  {item.page.replace(/^https?:\/\//, "")}
+                                </a>
+                              ) : null}
+                              {item.cluster ? (
+                                <span className="tag">{item.cluster}</span>
+                              ) : null}
+                              {item.reasons.length > 0 ? (
+                                <span className="opportunity-reasons">
+                                  {item.reasons.join(" · ")}
+                                </span>
+                              ) : null}
+                            </span>
+                          </td>
+                          <td>
+                            <span className="tag">
+                              {opportunityTypeLabel(item.type)}
+                            </span>
+                          </td>
+                          <td>
+                            <span className="country-cell">
+                              <span>{item.countryName}</span>
+                              {item.target ? (
+                                <span className="tag target-tag">Target</span>
+                              ) : null}
+                            </span>
+                          </td>
+                          <td>{item.intent}</td>
+                          <td>{formatNumber(item.impressions)}</td>
+                          <td>{formatNumber(item.clicks)}</td>
+                          <td>{formatPercent(item.ctr)}</td>
+                          <td>{formatPosition(item.position)}</td>
+                          <td>
+                            <strong>{formatScore(item.score)}</strong>
+                          </td>
+                          <td>
+                            <span
+                              className={`job-status ${opportunityStatusClass(
+                                item.status
+                              )}`}
+                            >
+                              {formatJobStatus(item.status)}
+                            </span>
+                          </td>
+                          <td>
+                            <span className="inline-actions">
+                              {item.status !== "planned" ? (
+                                <button
+                                  className="mini-button"
+                                  type="button"
+                                  onClick={() =>
+                                    handleOpportunityStatus(item.id, "planned")
+                                  }
+                                  disabled={busy === `opportunity-${item.id}`}
+                                >
+                                  Plan
+                                </button>
+                              ) : null}
+                              {item.status !== "ignored" ? (
+                                <button
+                                  className="mini-button"
+                                  type="button"
+                                  onClick={() =>
+                                    handleOpportunityStatus(item.id, "ignored")
+                                  }
+                                  disabled={busy === `opportunity-${item.id}`}
+                                >
+                                  Ignore
+                                </button>
+                              ) : null}
+                              {item.status !== "new" ? (
+                                <button
+                                  className="mini-button"
+                                  type="button"
+                                  onClick={() =>
+                                    handleOpportunityStatus(item.id, "new")
+                                  }
+                                  disabled={busy === `opportunity-${item.id}`}
+                                >
+                                  Reset
+                                </button>
+                              ) : null}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <p className="panel-note">
+                Showing up to 25 rows, highest score first. Striking distance:
+                ranks 4&ndash;20 with impressions. Low CTR: top-3 ranking with
+                CTR well below the expected value. Content gap: impressions
+                with no matching post in your inventory. Market gap: weak
+                visibility in a target country.
+              </p>
+            </>
+          )}
+        </section>
+
+        <section className="panel topics-panel" id="topics">
+          <div className="panel-head">
+            <div>
+              <p className="eyebrow eyebrow-dark">
+                Topic discovery &amp; market analysis
+              </p>
+              <h2>Topic clusters &amp; markets</h2>
+            </div>
+          </div>
+
+          <p className="panel-copy">
+            Clusters group keyword opportunities by your post labels, or by the
+            most shared word when no label matches. Markets show clicks,
+            impressions and open opportunities by country.
+          </p>
+
+          {!research ? (
+            <p className="panel-copy">Research data is loading...</p>
+          ) : (
+            <>
+              <h3 className="subhead">Topic clusters</h3>
+              <div className="table-wrap">
+                <table className="job-table">
+                  <thead>
+                    <tr>
+                      <th>Cluster</th>
+                      <th>Keywords</th>
+                      <th>Opportunities</th>
+                      <th>Impressions</th>
+                      <th>Clicks</th>
+                      <th>Avg position</th>
+                      <th>Top score</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {research.clusters.length === 0 ? (
+                      <tr>
+                        <td className="empty-cell" colSpan={7}>
+                          No topic clusters yet. Run the analysis after a Search
+                          Console sync.
+                        </td>
+                      </tr>
+                    ) : (
+                      research.clusters.map((row) => (
+                        <tr key={row.cluster}>
+                          <td>
+                            <strong>{row.cluster}</strong>
+                          </td>
+                          <td>{formatNumber(row.keywords)}</td>
+                          <td>{formatNumber(row.opportunities)}</td>
+                          <td>{formatNumber(row.impressions)}</td>
+                          <td>{formatNumber(row.clicks)}</td>
+                          <td>{formatPosition(row.position)}</td>
+                          <td>
+                            <strong>{formatScore(row.topScore)}</strong>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <h3 className="subhead">
+                Markets (last 28 days of Search Console queries)
+              </h3>
+              <div className="table-wrap">
+                <table className="job-table">
+                  <thead>
+                    <tr>
+                      <th>Country</th>
+                      <th>Impressions</th>
+                      <th>Clicks</th>
+                      <th>CTR</th>
+                      <th>Avg position</th>
+                      <th>Open opportunities</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {research.markets.length === 0 ? (
+                      <tr>
+                        <td className="empty-cell" colSpan={6}>
+                          No query data yet. Sync Search Console first.
+                        </td>
+                      </tr>
+                    ) : (
+                      research.markets.map((row) => (
+                        <tr key={row.code}>
+                          <td>
+                            <span className="country-cell">
+                              <strong>{row.name}</strong>
+                              {row.target ? (
+                                <span className="tag target-tag">Target</span>
+                              ) : null}
+                            </span>
+                          </td>
+                          <td>{formatNumber(row.impressions)}</td>
+                          <td>{formatNumber(row.clicks)}</td>
+                          <td>
+                            {row.impressions > 0
+                              ? formatPercent(row.ctr)
+                              : "—"}
+                          </td>
+                          <td>{formatPosition(row.position)}</td>
+                          <td>{formatNumber(row.opportunities)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </section>
+
+        <section className="panel competitors-panel" id="competitors">
+          <div className="panel-head">
+            <div>
+              <p className="eyebrow eyebrow-dark">Competitor research</p>
+              <h2>Competitors</h2>
+            </div>
+          </div>
+
+          <p className="panel-copy">
+            Add competitor blog domains. Traffic Booster reads only their public
+            post list (Blogger feed, WordPress REST list, RSS feed or sitemap)
+            and compares post titles with your keyword opportunities. It never
+            changes anything on those sites and uses no paid data.
+          </p>
+
+          <form className="competitor-form" onSubmit={handleAddCompetitor}>
+            <label className="field">
+              <span>Competitor domain</span>
+              <input
+                type="text"
+                value={competitorDomain}
+                onChange={(event) => setCompetitorDomain(event.target.value)}
+                placeholder="example.com"
+                maxLength={255}
+                required
+                disabled={addingCompetitor}
+              />
+            </label>
+            <label className="field">
+              <span>Label (optional)</span>
+              <input
+                type="text"
+                value={competitorLabel}
+                onChange={(event) => setCompetitorLabel(event.target.value)}
+                placeholder="Main competitor"
+                maxLength={120}
+                disabled={addingCompetitor}
+              />
+            </label>
+            <button
+              className="button button-primary"
+              type="submit"
+              disabled={addingCompetitor || !research?.site}
+            >
+              {addingCompetitor ? "Adding..." : "Add competitor"}
+            </button>
+          </form>
+
+          {!research ? (
+            <p className="panel-copy">Research data is loading...</p>
+          ) : (
+            <div className="table-wrap">
+              <table className="job-table">
+                <thead>
+                  <tr>
+                    <th>Competitor</th>
+                    <th>Public posts</th>
+                    <th>Shared keywords</th>
+                    <th>Competitor-only topics (your content gaps)</th>
+                    <th>Last fetched</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {research.competitors.length === 0 ? (
+                    <tr>
+                      <td className="empty-cell" colSpan={6}>
+                        No competitors yet. Add a domain above; the cron worker
+                        fetches its public posts within five minutes.
+                      </td>
+                    </tr>
+                  ) : (
+                    research.competitors.map((item) => (
+                      <tr key={item.id}>
+                        <td>
+                          <strong>{item.domain}</strong>
+                          {item.label ? (
+                            <span className="competitor-meta">
+                              {item.label}
+                            </span>
+                          ) : null}
+                          {item.lastError ? (
+                            <span className="job-error">{item.lastError}</span>
+                          ) : null}
+                        </td>
+                        <td>{formatNumber(item.postCount)}</td>
+                        <td>{formatNumber(item.sharedTopics)}</td>
+                        <td>
+                          {item.gapTopics.length === 0 ? (
+                            <span>—</span>
+                          ) : (
+                            <ul className="gap-list">
+                              {item.gapTopics.slice(0, 5).map((topic) => (
+                                <li key={topic.title}>
+                                  {topic.url ? (
+                                    <a
+                                      className="post-link"
+                                      href={topic.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                    >
+                                      {topic.title}
+                                    </a>
+                                  ) : (
+                                    topic.title
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </td>
+                        <td>{formatDate(item.lastFetchedAt)}</td>
+                        <td>
+                          <span className="inline-actions">
+                            <button
+                              className="mini-button"
+                              type="button"
+                              onClick={() => handleFetchCompetitor(item.id)}
+                              disabled={busy === `competitor-${item.id}`}
+                            >
+                              {busy === `competitor-${item.id}`
+                                ? "Queuing..."
+                                : "Fetch now"}
+                            </button>
+                            <button
+                              className="mini-button"
+                              type="button"
+                              onClick={() => handleRemoveCompetitor(item.id)}
+                              disabled={busy === `competitor-${item.id}`}
+                            >
+                              Remove
+                            </button>
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <p className="panel-note">
+            Shared keywords = tracked keywords that also appear in the
+            competitor post titles. Competitor-only topics = titles that match
+            a content gap in your inventory. Run the analysis again after adding
+            a competitor.
+          </p>
         </section>
 
         <section className="panel provider-panel" id="google">
@@ -1407,7 +2174,7 @@ export default function DashboardPage() {
               <li>
                 <div>
                   <strong>Automatic publishing</strong>
-                  <span>Drafts and publishing are not active in Phase 2.</span>
+                  <span>Drafts and publishing are not active in Phase 3.</span>
                 </div>
                 <span className="value-chip value-chip-off">Off</span>
               </li>
@@ -1430,7 +2197,8 @@ export default function DashboardPage() {
                   <strong>Daily AI budget</strong>
                   <span>
                     Configured limit: ${data.settings.dailyAiBudgetUsd.toFixed(2)}.
-                    No AI provider is called yet.
+                    No AI provider is called yet. Phase 3 research uses simple
+                    rules, not AI.
                   </span>
                 </div>
                 <span className="value-chip value-chip-off">Idle</span>
@@ -1438,18 +2206,22 @@ export default function DashboardPage() {
               <li>
                 <div>
                   <strong>AI agents</strong>
-                  <span>Research, writing and distribution arrive in later phases.</span>
+                  <span>
+                    Keyword research runs on rules now. AI writing, publishing
+                    and distribution arrive in later phases.
+                  </span>
                 </div>
                 <span className="value-chip value-chip-off">Not active</span>
               </li>
             </ul>
 
             <div className="guardrail-note">
-              <strong>Phase 2 goal</strong>
+              <strong>Phase 3 goal</strong>
               <p>
-                Real search and analytics data, read-only and stored daily, plus
-                a read-only inventory of existing posts. Nothing is published
-                automatically.
+                Find keyword opportunities, topic clusters, market gaps and
+                competitor-only topics from real Search Console data and public
+                post lists. Nothing is published automatically, and no paid
+                traffic or AI provider is used.
               </p>
             </div>
           </section>
@@ -1483,10 +2255,11 @@ export default function DashboardPage() {
 
           <p className="panel-copy">
             The queue holds read-only jobs: safe <code>system.noop</code> tests,
-            Google report syncs and the existing post import. They change no
-            website content. The cPanel cron worker processes them within five
-            minutes and also queues a daily refresh for connected Google
-            providers.
+            Google report and query syncs, the existing post import, keyword
+            research analysis and competitor public post fetches. They change
+            no website content. The cPanel cron worker processes them within
+            five minutes and also queues a daily refresh and analysis for
+            connected Google providers.
           </p>
 
           <div className="table-wrap">

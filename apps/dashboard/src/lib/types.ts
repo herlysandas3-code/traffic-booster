@@ -170,3 +170,79 @@ export type AnalyticsReport = {
     countries: CountryRow[];
   };
 };
+
+export type ResearchOpportunity = {
+  id: number;
+  type: string;
+  keyword: string;
+  page: string | null;
+  country: string;
+  countryName: string;
+  target: boolean;
+  intent: string;
+  cluster: string | null;
+  score: number;
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+  reasons: string[];
+  status: string;
+  updatedAt: string;
+};
+
+export type ResearchCluster = {
+  cluster: string;
+  keywords: number;
+  opportunities: number;
+  impressions: number;
+  clicks: number;
+  position: number;
+  topScore: number;
+};
+
+export type ResearchMarket = {
+  code: string;
+  name: string;
+  target: boolean;
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+  opportunities: number;
+};
+
+export type CompetitorGapTopic = {
+  title: string;
+  url: string | null;
+};
+
+export type ResearchCompetitor = {
+  id: number;
+  domain: string;
+  label: string | null;
+  isActive: boolean;
+  postCount: number;
+  lastFetchedAt: string | null;
+  lastError: string | null;
+  sharedTopics: number;
+  gapTopics: CompetitorGapTopic[];
+};
+
+export type ResearchReport = {
+  site: { id: number; name: string; websiteUrl: string } | null;
+  window: { from: string; to: string; days: number };
+  connected: boolean;
+  keywordsIndexed: number;
+  lastAnalysisAt: string | null;
+  summary: {
+    opportunities: number;
+    planned: number;
+    byType: { type: string; count: number }[];
+    byIntent: { intent: string; count: number }[];
+  };
+  opportunities: ResearchOpportunity[];
+  clusters: ResearchCluster[];
+  markets: ResearchMarket[];
+  competitors: ResearchCompetitor[];
+};

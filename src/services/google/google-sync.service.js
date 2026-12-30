@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const { google } = require("googleapis");
 const pool = require("../../config/database");
 const logger = require("../../utils/logger");
@@ -14,6 +15,9 @@ const {
 } = require("./google-integrations");
 
 const SYNC_DAYS = 90;
+const QUERY_SYNC_DAYS = 28;
+const QUERY_RETENTION_DAYS = 90;
+const MAX_QUERY_ROWS = 50000;
 const AUTO_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const UPSERT_BATCH_SIZE = 500;
 
@@ -116,12 +120,109 @@ async function syncSearchConsole(siteId) {
     );
   }
 
+  // Phase 3: also store query + page rows for keyword research.
+  const queryRows = await syncSearchConsoleQueries(client, row, end);
+
   await markSynced(row.id, {
     rows: stored,
+    queries: queryRows,
     from: formatDate(start),
     to: formatDate(end)
   });
-  return { rows: stored };
+  return { rows: stored, queries: queryRows };
+}
+
+function hashText(value) {
+  return crypto.createHash("sha256").update(String(value || "")).digest("hex");
+}
+
+/**
+ * Read-only Search Console query sync for the keyword research engine.
+ * Stores daily clicks, impressions, CTR and position per query, page and
+ * country for the last 28 days, then removes query rows older than 90 days.
+ */
+async function syncSearchConsoleQueries(client, row, end) {
+  const start = new Date(end.getTime() - (QUERY_SYNC_DAYS - 1) * 86400000);
+
+  const rows = await searchConsole.queryDailyByQuery(
+    client,
+    row.external_id,
+    formatDate(start),
+    formatDate(end),
+    { maxRows: MAX_QUERY_ROWS }
+  );
+
+  let stored = 0;
+  for (let index = 0; index < rows.length; index += UPSERT_BATCH_SIZE) {
+    const chunk = rows.slice(index, index + UPSERT_BATCH_SIZE);
+    const values = [];
+    const params = [];
+
+    for (const item of chunk) {
+      const keys = item.keys || [];
+      const date = keys[0];
+      const query = typeof keys[1] === "string" ? keys[1].trim() : "";
+      const page = typeof keys[2] === "string" ? keys[2].trim() : "";
+      if (
+        typeof date !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+        query.length === 0
+      ) {
+        continue;
+      }
+      const impressions = toInteger(item.impressions, 4294967295);
+      if (impressions === 0) {
+        continue;
+      }
+      const queryText = query.slice(0, 500);
+      const pageUrl = page.slice(0, 768);
+
+      values.push("(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+      params.push(
+        row.site_id,
+        date,
+        hashText(queryText.toLowerCase()),
+        hashText(pageUrl),
+        queryText,
+        pageUrl,
+        normalizeCountryCode(keys[3]),
+        toInteger(item.clicks, 4294967295),
+        impressions,
+        Number.isFinite(Number(item.ctr)) ? Math.max(0, Number(item.ctr)) : 0,
+        Number.isFinite(Number(item.position))
+          ? Math.max(0, Math.min(Number(item.position), 9999.99))
+          : 0
+      );
+      stored += 1;
+    }
+
+    if (values.length === 0) {
+      continue;
+    }
+
+    await pool.query(
+      `INSERT INTO search_console_queries
+         (site_id, metric_date, query_hash, page_hash, query_text, page_url,
+          country, clicks, impressions, ctr, position)
+       VALUES ${values.join(", ")}
+       ON DUPLICATE KEY UPDATE
+         query_text = VALUES(query_text),
+         page_url = VALUES(page_url),
+         clicks = VALUES(clicks),
+         impressions = VALUES(impressions),
+         ctr = VALUES(ctr),
+         position = VALUES(position),
+         synced_at = CURRENT_TIMESTAMP`,
+      params
+    );
+  }
+
+  await pool.query(
+    "DELETE FROM search_console_queries WHERE site_id = ? AND metric_date < ?",
+    [row.site_id, formatDate(utcDateMinus(QUERY_RETENTION_DAYS))]
+  );
+
+  return stored;
 }
 
 async function syncGa4(siteId) {

@@ -1,4 +1,4 @@
-# Installation on cPanel (Phase 1 and Phase 2)
+# Installation on cPanel (Phase 1 to Phase 3)
 
 This guide targets Node.js 22, MySQL and cPanel Cron Jobs. Commands use these
 placeholders:
@@ -311,6 +311,57 @@ Mark each item only after checking it on the real server.
 - [ ] Existing Blogger posts and theme are unchanged.
 - [ ] Automatic publishing still shows `Off`.
 
+## 14. Phase 3 upgrade (existing Phase 2 install)
+
+In cPanel Terminal, activate the app's Node.js environment and update:
+
+```bash
+source /home/CPANEL_USER/nodevenv/traffic-booster/22/bin/activate
+cd /home/CPANEL_USER/traffic-booster
+git pull --ff-only
+npm --prefix apps/dashboard install
+npm run build:dashboard
+npm run db:migrate
+cloudlinux-selector restart --json --interpreter nodejs --app-root traffic-booster
+```
+
+No new npm packages, `.env` values, Google APIs, scopes or redirect URIs are
+needed for Phase 3. The migration `003_research_engine.sql` adds:
+
+- `search_console_queries` for daily query, page and country rows.
+- `keyword_opportunities` for scored keyword opportunities.
+- `competitors` and `competitor_posts` for public competitor post lists.
+
+The existing cron command and the existing Search Console connection stay the
+same. The cron worker now also queues one keyword analysis per day for each
+site with Search Console connected.
+
+Back up the database before the migration if the database is large.
+
+## 15. Phase 3 acceptance checks
+
+Mark each item only after checking it on the real server.
+
+- [ ] `npm run db:migrate` applied `003_research_engine.sql`.
+- [ ] `/api/health` reports `version: 1.2.0` and `phase: 3`.
+- [ ] The dashboard shows **Phase 3** and the sections **Keyword
+  opportunities**, **Topic clusters & markets** and **Competitors**.
+- [ ] Click **Sync now** on Search Console, wait for the cron worker, and
+  confirm the Search Console card and Keyword opportunities summary show a
+  non-zero **Keywords indexed** value.
+- [ ] Click **Run analysis**, wait for the cron worker, and confirm the job
+  `research.analyze` is `Completed` and the opportunity table shows rows.
+- [ ] Filters for type, country and status change the opportunity table.
+- [ ] **Plan** and **Ignore** change the row status; run the analysis again
+  and confirm the planned and ignored rows keep their status.
+- [ ] Topic clusters and the market table show data for at least one query.
+- [ ] Add a competitor domain; after the cron worker runs, the job
+  `competitors.fetch` is `Completed` and the competitor row shows public posts
+  and shared keywords or gap topics.
+- [ ] **Remove** deletes the competitor and its stored posts.
+- [ ] Existing Blogger posts and theme are unchanged.
+- [ ] Automatic publishing still shows `Off`.
+
 ## Troubleshooting
 
 | Symptom | Check |
@@ -326,3 +377,7 @@ Mark each item only after checking it on the real server.
 | Search Console or GA4 says no matching property | No property under that Google account matches the registered website URL. | Add the site to Search Console, or install the GA4 tag with the website URL, then connect again. |
 | Sync job completes but the report is empty | The property has no rows in the last 90 days, or the cron worker has not run yet. | Check the property in Google, run `node src/workers/cron-worker.js` manually once, then refresh the report. |
 | Google connect fails with `oauth_failed` | One of the three Google APIs is disabled, a redirect URI is missing, or the scope is not allowed on the consent screen. | Complete section 10 of [OAUTH_SETUP.md](OAUTH_SETUP.md), then retry. |
+| Keyword opportunities stay empty after analysis | No query rows stored, or the analysis job has not run yet. | Click **Sync now** on Search Console, run `node src/workers/cron-worker.js` manually once, then click **Run analysis** and refresh. Query rows need at least 5 impressions and 28 days of stored data. |
+| `Run analysis` says Search Console is not connected | Keyword research reads stored Search Console query rows only. | Connect Search Console in **Google integrations** first. |
+| Content gap type never appears | No posts imported yet, so the engine cannot compare queries with your content. | Click **Import existing posts** in **Content inventory**, wait for the cron worker, then run the analysis again. |
+| Competitor fetch job fails | The domain returned no Blogger feed, WordPress REST list, RSS feed or sitemap, or it timed out. | Check the domain in a browser, confirm it publishes one of those public post lists, then click **Fetch now**. The error text is shown on the competitor row. |

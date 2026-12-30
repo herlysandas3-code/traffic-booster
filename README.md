@@ -2,8 +2,10 @@
 
 Organic growth system for a Blogger website. Phase 1 built the foundation:
 an admin dashboard, a MySQL schema, encrypted Google OAuth and a cPanel cron
-worker. Phase 2 adds read-only Google Search Console and Google Analytics 4
+worker. Phase 2 added read-only Google Search Console and Google Analytics 4
 reports, an existing Blogger post inventory and country-level reporting.
+Phase 3 adds a keyword research engine: scored keyword opportunities, topic
+clusters, market gaps and competitor topic research.
 
 **Traffic Booster never publishes, edits or deletes Blogger content yet.**
 Every Google call is read-only. Automatic publishing stays off.
@@ -29,9 +31,20 @@ Every Google call is read-only. Automatic publishing stays off.
 - Country-level reporting in the dashboard for the US, UK, CA and AU target
   markets plus other countries, over 7, 28 or 90 days.
 - Daily automatic refresh of connected Google data through the cron worker.
+- Keyword research from real Search Console queries (last 28 days): daily
+  rows per query, page and country, stored read-only.
+- Opportunity scoring with visible rules: striking distance (rank 4-20),
+  low CTR (top 3 with weak CTR), content gap (impressions with no matching
+  post) and market gap (weak visibility in US, UK, CA or AU).
+- Topic clusters from post labels or the most shared query word.
+- Competitor research from public post lists only (Blogger feed, WordPress
+  REST list, RSS feed or sitemap) with shared keywords and competitor-only
+  topics that match your content gaps.
+- Opportunity workflow status: new, planned, ignored or done. Status survives
+  later analysis runs.
 
-Later phases add keyword research, AI content production, Blogger publishing,
-social distribution, Adsterra reporting and autonomous optimization.
+Later phases add AI content production, Blogger publishing, social
+distribution, Adsterra reporting and autonomous optimization.
 
 ## Requirements
 
@@ -100,10 +113,11 @@ traffic-booster/
 │   ├── config/                    validated env and MySQL pool
 │   ├── database/migrations/       SQL schema
 │   ├── middleware/                auth, rate limits, error handling
-│   ├── routes/                    health, auth, sites, integrations, google, analytics, jobs, overview
+│   ├── routes/                    health, auth, sites, integrations, google, analytics, research, jobs, overview
 │   ├── services/
 │   │   ├── blogger/               OAuth client and URL matching
 │   │   ├── google/                OAuth, Search Console and GA4 clients, sync service
+│   │   ├── research/              keyword rules, analysis service, competitor fetch
 │   │   ├── encryption.service.js  AES-256-GCM token encryption
 │   │   ├── password.service.js    scrypt hashing and verification
 │   │   └── session.service.js     MySQL sessions and cookies
@@ -140,10 +154,16 @@ traffic-booster/
 | `POST` | `/api/integrations/ga4/test` | Yes | Read-only GA4 access check. |
 | `POST` | `/api/integrations/ga4/sync` | Yes | Queue a GA4 sync job. |
 | `GET` | `/api/analytics/report` | Yes | Country-level Search Console and GA4 report. |
+| `GET` | `/api/research/report` | Yes | Keyword opportunities, clusters, markets and competitors. |
+| `POST` | `/api/research/analyze` | Yes | Queue a keyword research analysis job. |
+| `PATCH` | `/api/research/opportunities/:id` | Yes | Set status: new, planned, ignored or done. |
+| `POST` | `/api/research/competitors` | Yes | Add a competitor domain and queue a public post fetch. |
+| `POST` | `/api/research/competitors/:id/fetch` | Yes | Queue a fresh public post fetch. |
+| `DELETE` | `/api/research/competitors/:id` | Yes | Remove a competitor and its stored public posts. |
 | `GET` | `/api/jobs` | Yes | Recent automation jobs. |
 | `POST` | `/api/jobs/test` | Yes | Queue a safe test job. |
 
-## Safety rules built into Phase 2
+## Safety rules built into Phase 3
 
 - No code path creates, edits, publishes or deletes a Blogger post.
 - Google scopes are read-only: `blogger`, `webmasters.readonly` and
@@ -155,6 +175,14 @@ traffic-booster/
 - Login attempts are rate limited.
 - The dashboard never receives OAuth tokens.
 - `AUTO_PUBLISH` is present for later phases but the app reports publishing as off.
+- Keyword research only reads stored Search Console query rows. No new Google
+  scopes, APIs or redirect URIs are needed for Phase 3.
+- Competitor research fetches only public post lists (Blogger JSON feed,
+  WordPress REST list, RSS feed or sitemap) with a short timeout and a size
+  limit. It never logs in, scrapes search results or changes another site.
+- No AI provider and no paid data service is called in Phase 3. Scores come
+  from visible rules in `src/services/research/keyword-rules.js`.
+- Opportunity status changes are local to the Traffic Booster database.
 
 ## Setup guides
 
@@ -162,9 +190,28 @@ traffic-booster/
 2. [docs/OAUTH_SETUP.md](docs/OAUTH_SETUP.md) - Google Cloud and Blogger connection.
 3. [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) - deploy, update, rollback and go-live checks.
 
+## How opportunity scores work
+
+Scores are 0-100 and use only stored Search Console metrics for the last 28
+days. They are estimates to sort work, not Google data.
+
+| Type | Rule | Main score parts |
+| --- | --- | --- |
+| `striking_distance` | Rank 4-20 and at least 20 impressions | Impressions (log scale) 45, closeness to top 3 up to 35, target country 12, content gap 8. |
+| `low_ctr` | Rank 1-3, at least 50 impressions, CTR below 60% of the expected CTR for that position | CTR shortfall 70, impressions 20, target country 10. |
+| `content_gap` | At least 10 impressions and no imported post matches the query words | Impressions 50, rank 12-30, target country 10, competitor coverage 8. |
+| `market_gap` | Target country (US, GB, CA, AU), at least 10 impressions, rank worse than 10 | Impressions 40, rank distance 30, target market 20, content gap 10. |
+
+Expected CTR by position: 28%, 15%, 10%, 7%, 5%, 4%, 3.5%, 3%, 2.8%, 2.5%
+for positions 1-10. Intent is a simple keyword rule (informational,
+commercial, transactional, navigational or unknown). A query matches an
+existing post when the ranking page is an imported post URL, or all query
+words appear in a post title, labels or URL words.
+
 ## Important limits
 
-Phase 2 does not promise rankings, traffic, CPM or revenue. It shows real
+Phase 3 does not promise rankings, traffic, CPM or revenue. It shows real
 read-only data from Google Search Console and GA4 when those accounts are
-connected. Google requires an exact redirect URI match, so `APP_URL` in `.env`
-must equal the dashboard HTTPS domain.
+connected. Competitor data is limited to public post lists, so it shows topic
+overlap, not competitor traffic or rankings. Google requires an exact redirect
+URI match, so `APP_URL` in `.env` must equal the dashboard HTTPS domain.

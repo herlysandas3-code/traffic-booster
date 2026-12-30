@@ -78,9 +78,48 @@ async function queryDailyByCountry(client, property, startDate, endDate) {
   return rows;
 }
 
+/**
+ * Read-only query report for keyword research: daily rows per query, page and
+ * country for [startDate, endDate]. Returns rows shaped as
+ * { keys: [date, query, page, country], clicks, impressions, ctr, position }.
+ */
+async function queryDailyByQuery(
+  client,
+  property,
+  startDate,
+  endDate,
+  { maxRows = 50000 } = {}
+) {
+  const api = createApi(client);
+  const rows = [];
+  const pageSize = 25000;
+
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const response = await api.searchanalytics.query({
+      siteUrl: property,
+      requestBody: {
+        startDate,
+        endDate,
+        dimensions: ["date", "query", "page", "country"],
+        rowLimit: pageSize,
+        startRow: page * pageSize
+      }
+    });
+
+    const batch = (response.data && response.data.rows) || [];
+    rows.push(...batch);
+    if (batch.length < pageSize || rows.length >= maxRows) {
+      break;
+    }
+  }
+
+  return rows.slice(0, maxRows);
+}
+
 module.exports = {
   listSites,
   getSite,
   findMatchingSite,
-  queryDailyByCountry
+  queryDailyByCountry,
+  queryDailyByQuery
 };
