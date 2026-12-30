@@ -22,6 +22,8 @@ const healthRoutes = require("./src/routes/health.routes");
 const authRoutes = require("./src/routes/auth.routes");
 const sitesRoutes = require("./src/routes/sites.routes");
 const integrationsRoutes = require("./src/routes/integrations.routes");
+const googleRoutes = require("./src/routes/google.routes");
+const analyticsRoutes = require("./src/routes/analytics.routes");
 const jobsRoutes = require("./src/routes/jobs.routes");
 const overviewRoutes = require("./src/routes/overview.routes");
 
@@ -71,6 +73,8 @@ app.use("/api", apiLimiter, optionalAuth);
 app.use("/api/auth", authRoutes);
 app.use("/api/sites", sitesRoutes);
 app.use("/api/integrations", integrationsRoutes);
+app.use("/api/integrations", googleRoutes);
+app.use("/api/analytics", analyticsRoutes);
 app.use("/api/jobs", jobsRoutes);
 app.use("/api/overview", overviewRoutes);
 app.use("/api", notFoundHandler);

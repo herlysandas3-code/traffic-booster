@@ -105,7 +105,7 @@ export default function LoginView() {
               <span>Organic growth engine</span>
             </div>
           </div>
-          <span className="phase-pill phase-pill-dark">Phase 1 &middot; Foundation</span>
+          <span className="phase-pill phase-pill-dark">Phase 2 &middot; Google insights</span>
         </div>
 
         <div className="story-copy">
@@ -144,7 +144,7 @@ export default function LoginView() {
           <div className="login-card-head">
             <span className="status-chip status-chip-lock">
               <span className="lock-dot" aria-hidden="true" />
-              Publishing locked in Phase 1
+              Publishing locked
             </span>
             <h2>Welcome back</h2>
             <p>Sign in to manage your growth engine.</p>

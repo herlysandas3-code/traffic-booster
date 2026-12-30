@@ -1,7 +1,11 @@
-# Blogger OAuth setup (Phase 1)
+# Google OAuth setup (Blogger, Search Console and GA4)
 
 Phase 1 connects to Blogger with OAuth 2.0 and verifies read-only access. It
 does not create a draft, update a post or publish anything.
+
+Phase 2 uses the same Google Cloud project and OAuth client for read-only
+Search Console and Google Analytics 4 access. Section 10 covers those two
+connections.
 
 ## Before you start
 
@@ -12,11 +16,16 @@ does not create a draft, update a post or publish anything.
 3. You must know which Google account can manage
    `https://movieshubbdworld.blogspot.com/`.
 
-The redirect URI used in Phase 1 is:
+The redirect URIs used by Traffic Booster are:
 
 ```text
 https://YOUR-APP-DOMAIN/api/integrations/blogger/callback
+https://YOUR-APP-DOMAIN/api/integrations/search-console/callback
+https://YOUR-APP-DOMAIN/api/integrations/ga4/callback
 ```
+
+Phase 1 needs the first one. Phase 2 needs the other two as well. They are built
+from `APP_URL` in `.env`, so `APP_URL` must be the real HTTPS dashboard domain.
 
 ## 1. Google Cloud project
 
@@ -41,8 +50,8 @@ https://YOUR-APP-DOMAIN/api/integrations/blogger/callback
    `https://www.googleapis.com/auth/blogger`
 5. Save.
 
-The single scope is enough to list blogs and read blog details. Phase 1 does
-not request Gmail, Drive, Search Console, or Analytics scopes.
+The Blogger scope is enough to list blogs and read blog details. It does not
+request Gmail or Drive. Phase 2 adds two more read-only scopes (see section 10).
 
 ## 3. OAuth client
 
@@ -51,7 +60,8 @@ not request Gmail, Drive, Search Console, or Analytics scopes.
 2. Click **Create client**.
 3. Application type: **Web application**.
 4. Name: `Traffic Booster server`.
-5. Under **Authorized redirect URIs**, add exactly:
+5. Under **Authorized redirect URIs**, add the Blogger callback now and the two
+   Phase 2 callbacks (section 10) if you will connect Search Console and GA4:
 
    ```text
    https://YOUR-APP-DOMAIN/api/integrations/blogger/callback
@@ -96,7 +106,7 @@ The dashboard should show:
 - Status: **Connected**
 - Blogger blog ID: the ID returned by Google, not the blog name
 - Last verified: current date and time
-- Access: **Read-only in Phase 1**
+- Access: **Read-only**
 
 Click **Test connection**. Expected message:
 
@@ -144,14 +154,98 @@ bytes encoded as base64 or hex. Keep a secure backup:
 
 ## 9. Verify no website changes
 
-Phase 1 calls only these Blogger API methods:
+Traffic Booster calls only these Blogger API methods:
 
 - `blogger.blogs.listByUser` during the callback.
 - `blogger.blogs.get` during **Test connection**.
+- `blogger.posts.list` during **Import existing posts** (Phase 2, read-only:
+bodies and images are not fetched).
 
 It never calls `posts.insert`, `posts.update`, `posts.publish` or
 `posts.delete`. After connecting, open the Blogger dashboard and confirm your
 post count, drafts and theme are unchanged.
+
+## 10. Phase 2: Search Console and Google Analytics 4
+
+Both connections are read-only. They read reports and store daily rows in
+MySQL. They never change your blog, your analytics settings or your ads.
+
+### Enable the APIs
+
+In the same Google Cloud project, open **APIs & Services -> Library** and
+enable:
+
+- **Google Search Console API**
+- **Google Analytics Data API**
+- **Google Analytics Admin API**
+
+### Add the scopes
+
+Open **Google Auth Platform -> Data access** (or **OAuth consent screen ->
+Scopes**) and add:
+
+```text
+https://www.googleapis.com/auth/webmasters.readonly
+https://www.googleapis.com/auth/analytics.readonly
+```
+
+### Add the redirect URIs
+
+Open your OAuth client (**Google Auth Platform -> Clients**) and add these two
+under **Authorized redirect URIs**:
+
+```text
+https://YOUR-APP-DOMAIN/api/integrations/search-console/callback
+https://YOUR-APP-DOMAIN/api/integrations/ga4/callback
+```
+
+No `.env` change is needed: the app builds both URLs from `APP_URL`. After
+saving the Google Cloud changes, restart the Node.js app if you changed
+`GOOGLE_CLIENT_ID` or `GOOGLE_CLIENT_SECRET`.
+
+### Connect Search Console
+
+1. Add `https://movieshubbdworld.blogspot.com/` to Google Search Console as a
+   URL-prefix or domain property and verify ownership.
+2. In the Traffic Booster dashboard, open **Google integrations** and click
+   **Connect Search Console**.
+3. Choose the same Google account, then approve read-only access.
+4. The server lists your Search Console properties and picks the one that
+   matches the registered website. If none matches, nothing is saved as
+   connected.
+5. The dashboard shows the property URL. The first sync job is queued and runs
+   when the cron worker starts (up to five minutes).
+
+### Connect Google Analytics 4
+
+1. Install the GA4 tag on the Blogger site (Blogger theme or Google Tag
+   Manager) and confirm that GA4 receives data.
+2. In the dashboard, click **Connect Google Analytics**.
+3. The server lists your GA4 properties and reads each web data stream URL. It
+   picks the property whose stream URL matches the registered website. If only
+   one property exists, that property is used.
+4. The dashboard shows the property name and ID. The first sync job is queued.
+
+### Sync and verify
+
+- Click **Test connection** on each card to check read-only access.
+- Click **Sync now** to queue a refresh. The cron worker imports the last 90
+days of daily rows per country.
+- The cron worker also queues one sync per day for each connected provider.
+- Check **Search & analytics** for clicks, impressions, CTR, position, sessions,
+  users and pageviews by country. Target markets (US, GB, CA, AU) are shown
+  first.
+
+Search Console data is final after about two days, so syncs end two days before
+today. GA4 syncs end yesterday.
+
+### Phase 2 error messages
+
+| Dashboard reason | Likely cause | Fix |
+| --- | --- | --- |
+| `no_matching_property` | No Search Console property or GA4 stream matches the website URL. | Add the site to Search Console or install the GA4 tag with the site URL, then connect again. |
+| `oauth_failed` | Missing API, wrong redirect URI, or scope not allowed on the consent screen. | Enable the three APIs, add both redirect URIs and the two scopes, then retry. |
+| Sync job completes with 0 rows | The property has no data in the last 90 days. | Check the property in Search Console or GA4, then sync again. |
 
 ## Official references
 

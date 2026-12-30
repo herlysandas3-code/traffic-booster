@@ -91,6 +91,7 @@ async function consumeOAuthState(stateHash, now) {
       `SELECT user_id, site_id, expires_at
        FROM oauth_states
        WHERE state_hash = ?
+         AND provider = 'blogger'
          AND expires_at > ?
        FOR UPDATE`,
       [stateHash, now]
@@ -161,8 +162,9 @@ router.get(
 
     await pool.query("DELETE FROM oauth_states WHERE expires_at <= ?", [now]);
     await pool.query(
-      `INSERT INTO oauth_states (state_hash, user_id, site_id, expires_at)
-       VALUES (?, ?, ?, ?)`,
+      `INSERT INTO oauth_states
+         (state_hash, user_id, site_id, provider, expires_at)
+       VALUES (?, ?, ?, 'blogger', ?)`,
       [
         hashState(state),
         req.user.id,

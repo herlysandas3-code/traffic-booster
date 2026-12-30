@@ -15,7 +15,23 @@ export type Site = {
   createdAt?: string;
 };
 
-export type BloggerIntegration = {
+export type SyncInfo = {
+  at: string;
+  rows: number;
+  from: string | null;
+  to: string | null;
+};
+
+export type IntegrationMetadata = {
+  property?: string;
+  displayName?: string;
+  account?: string;
+  permissionLevel?: string | null;
+  lastSync?: SyncInfo | null;
+  [key: string]: unknown;
+};
+
+export type Integration = {
   id: number;
   siteId: number;
   provider: string;
@@ -24,7 +40,20 @@ export type BloggerIntegration = {
   status: string;
   lastError: string | null;
   lastConnectedAt: string | null;
+  lastSyncedAt: string | null;
+  metadata: IntegrationMetadata | null;
   updatedAt: string;
+};
+
+export type BloggerPost = {
+  id: number;
+  bloggerPostId: string;
+  title: string;
+  url: string | null;
+  status: string;
+  labels: string[];
+  publishedAt: string | null;
+  importedAt: string;
 };
 
 export type AutomationJob = {
@@ -47,13 +76,24 @@ export type Overview = {
     phase: number;
   };
   site: Site | null;
-  integration: BloggerIntegration | null;
+  integration: Integration | null;
+  integrations: {
+    blogger: Integration | null;
+    search_console: Integration | null;
+    ga4: Integration | null;
+  };
   stats: {
     articles: number;
     pendingJobs: number;
     runningJobs: number;
     completedJobs: number;
     failedJobs: number;
+    importedPosts: number;
+  };
+  content: {
+    importedPosts: number;
+    lastImportAt: string | null;
+    recentPosts: BloggerPost[];
   };
   recentJobs: AutomationJob[];
   settings: {
@@ -64,6 +104,11 @@ export type Overview = {
     timezone: string;
   };
   googleOAuthConfigured: boolean;
+  googleRedirectUris: {
+    blogger: string;
+    searchConsole: string;
+    ga4: string;
+  };
 };
 
 export type SiteTestResult = {
@@ -73,5 +118,55 @@ export type SiteTestResult = {
     id: string;
     name: string;
     url: string;
+  };
+};
+
+export type CountryRow = {
+  code: string;
+  name: string;
+  target: boolean;
+  clicks?: number;
+  impressions?: number;
+  ctr?: number;
+  position?: number;
+  sessions?: number;
+  users?: number;
+  pageviews?: number;
+};
+
+export type AnalyticsReport = {
+  site: { id: number; name: string; websiteUrl: string } | null;
+  range: { days: number; from: string; to: string };
+  targetCountries: string[];
+  searchConsole: {
+    connected: boolean;
+    property: string | null;
+    lastSyncedAt: string | null;
+    lastSync: SyncInfo | null;
+    hasData: boolean;
+    summary: {
+      clicks: number;
+      impressions: number;
+      ctr: number;
+      position: number;
+    };
+    daily: { date: string; clicks: number; impressions: number }[];
+    countries: CountryRow[];
+  };
+  ga4: {
+    connected: boolean;
+    property: string | null;
+    propertyName: string | null;
+    lastSyncedAt: string | null;
+    lastSync: SyncInfo | null;
+    hasData: boolean;
+    summary: {
+      sessions: number;
+      users: number;
+      pageviews: number;
+      engagedSessions: number;
+    };
+    daily: { date: string; sessions: number; users: number }[];
+    countries: CountryRow[];
   };
 };

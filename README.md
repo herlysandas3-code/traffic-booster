@@ -1,13 +1,12 @@
 # Traffic Booster
 
-Phase 1 foundation for an autonomous organic growth system. The first release
-connects an external admin dashboard to a Blogger website, stores automation
-state in MySQL and runs safe background jobs through a cPanel cron job.
+Organic growth system for a Blogger website. Phase 1 built the foundation:
+an admin dashboard, a MySQL schema, encrypted Google OAuth and a cPanel cron
+worker. Phase 2 adds read-only Google Search Console and Google Analytics 4
+reports, an existing Blogger post inventory and country-level reporting.
 
-**Phase 1 never publishes, edits or deletes Blogger content.** The OAuth test
-only lists blogs and reads one blog's details. Automatic publishing stays off.
-
-## What works in Phase 1
+**Traffic Booster never publishes, edits or deletes Blogger content yet.**
+Every Google call is read-only. Automatic publishing stays off.
 
 - Express 5 API with security headers, request logging and API rate limits.
 - MySQL schema and repeatable migration runner.
@@ -21,10 +20,18 @@ only lists blogs and reads one blog's details. Automatic publishing stays off.
 - cPanel cron worker entry point.
 - Next.js static dashboard served by Express: sign-in, overview, Blogger
   connection, job queue and safety limits.
+- Google Search Console OAuth (read-only) with property matching, connection
+  test and daily country-level clicks, impressions, CTR and position sync.
+- Google Analytics 4 OAuth (read-only) with property matching by web stream
+  URL, connection test and daily country-level sessions, users and pageviews.
+- Existing Blogger content import: post titles, URLs, status, labels and dates
+  (read-only, post bodies are not fetched).
+- Country-level reporting in the dashboard for the US, UK, CA and AU target
+  markets plus other countries, over 7, 28 or 90 days.
+- Daily automatic refresh of connected Google data through the cron worker.
 
-Later phases add Search Console, GA4, keyword research, AI content production,
-Blogger publishing, social distribution, Adsterra reporting and autonomous
-optimization.
+Later phases add keyword research, AI content production, Blogger publishing,
+social distribution, Adsterra reporting and autonomous optimization.
 
 ## Requirements
 
@@ -33,6 +40,8 @@ optimization.
 - cPanel Cron Jobs.
 - A Google Cloud project with Blogger API v3 enabled.
 - HTTPS for the final dashboard domain.
+- The website added to Google Search Console (for search data).
+- Google Analytics 4 installed on the website (for traffic data).
 
 ## Quick start (server or local machine)
 
@@ -91,15 +100,16 @@ traffic-booster/
 │   ├── config/                    validated env and MySQL pool
 │   ├── database/migrations/       SQL schema
 │   ├── middleware/                auth, rate limits, error handling
-│   ├── routes/                    health, auth, sites, integrations, jobs, overview
+│   ├── routes/                    health, auth, sites, integrations, google, analytics, jobs, overview
 │   ├── services/
 │   │   ├── blogger/               OAuth client and URL matching
+│   │   ├── google/                OAuth, Search Console and GA4 clients, sync service
 │   │   ├── encryption.service.js  AES-256-GCM token encryption
 │   │   ├── password.service.js    scrypt hashing and verification
 │   │   └── session.service.js     MySQL sessions and cookies
 │   ├── jobs/                      queue and processors
 │   ├── workers/cron-worker.js     cPanel cron entry point
-│   └── utils/                     logger, response helpers
+│   └── utils/                     logger, response helpers, country codes
 ├── scripts/                       migrate, create admin, queue test job
 ├── docs/                          installation, OAuth, deployment guides
 └── storage/                       logs and temporary files (ignored)
@@ -120,19 +130,31 @@ traffic-booster/
 | `GET` | `/api/integrations/blogger/connect` | Yes | Start Blogger OAuth. |
 | `GET` | `/api/integrations/blogger/callback` | Session + state | Finish Blogger OAuth. |
 | `POST` | `/api/integrations/blogger/test` | Yes | Read-only Blogger access check. |
+| `POST` | `/api/integrations/blogger/import` | Yes | Queue read-only import of existing Blogger posts. |
+| `GET` | `/api/integrations/search-console/connect` | Yes | Start Search Console OAuth. |
+| `GET` | `/api/integrations/search-console/callback` | Session + state | Finish Search Console OAuth. |
+| `POST` | `/api/integrations/search-console/test` | Yes | Read-only Search Console access check. |
+| `POST` | `/api/integrations/search-console/sync` | Yes | Queue a Search Console sync job. |
+| `GET` | `/api/integrations/ga4/connect` | Yes | Start Google Analytics 4 OAuth. |
+| `GET` | `/api/integrations/ga4/callback` | Session + state | Finish Google Analytics 4 OAuth. |
+| `POST` | `/api/integrations/ga4/test` | Yes | Read-only GA4 access check. |
+| `POST` | `/api/integrations/ga4/sync` | Yes | Queue a GA4 sync job. |
+| `GET` | `/api/analytics/report` | Yes | Country-level Search Console and GA4 report. |
 | `GET` | `/api/jobs` | Yes | Recent automation jobs. |
 | `POST` | `/api/jobs/test` | Yes | Queue a safe test job. |
 
-## Safety rules built into Phase 1
+## Safety rules built into Phase 2
 
 - No code path creates, edits, publishes or deletes a Blogger post.
+- Google scopes are read-only: `blogger`, `webmasters.readonly` and
+  `analytics.readonly`. Sync jobs only read reports and write local tables.
 - No paid traffic, traffic exchanges, click incentives or artificial ad activity.
 - OAuth tokens are encrypted with AES-256-GCM before storage.
 - OAuth state is random, stored hashed, expires in 10 minutes and works once.
 - Session cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` in production.
 - Login attempts are rate limited.
 - The dashboard never receives OAuth tokens.
-- `AUTO_PUBLISH` is present for later phases but Phase 1 reports publishing as off.
+- `AUTO_PUBLISH` is present for later phases but the app reports publishing as off.
 
 ## Setup guides
 
@@ -142,7 +164,7 @@ traffic-booster/
 
 ## Important limits
 
-Phase 1 does not promise rankings, traffic, CPM or revenue. It provides the
-infrastructure and a verified Blogger connection. The final dashboard domain
-must be selected before Google OAuth can be enabled because Google requires an
-exact redirect URI match.
+Phase 2 does not promise rankings, traffic, CPM or revenue. It shows real
+read-only data from Google Search Console and GA4 when those accounts are
+connected. Google requires an exact redirect URI match, so `APP_URL` in `.env`
+must equal the dashboard HTTPS domain.

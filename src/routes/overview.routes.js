@@ -3,6 +3,10 @@ const env = require("../config/env");
 const pool = require("../config/database");
 const { requireAuth } = require("../middleware/auth");
 const { listRecentJobs } = require("../jobs/job-queue");
+const {
+  parseMetadata
+} = require("../services/google/google-integrations");
+const { TARGET_COUNTRIES } = require("../utils/countries");
 const { asyncHandler, sendSuccess } = require("../utils/response");
 
 const router = express.Router();
@@ -30,8 +34,38 @@ function mapIntegration(row) {
     status: row.status,
     lastError: row.last_error,
     lastConnectedAt: row.last_connected_at,
+    lastSyncedAt: row.last_synced_at,
+    metadata: parseMetadata(row.metadata),
     updatedAt: row.updated_at
   };
+}
+
+function mapPost(row) {
+  return {
+    id: row.id,
+    bloggerPostId: row.blogger_post_id,
+    title: row.title,
+    url: row.url,
+    status: row.status,
+    labels: parseLabels(row.labels),
+    publishedAt: row.published_at,
+    importedAt: row.imported_at
+  };
+}
+
+function parseLabels(value) {
+  if (Array.isArray(value)) {
+    return value;
+  }
+  if (typeof value !== "string" || !value) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (error) {
+    return [];
+  }
 }
 
 router.get(
@@ -47,20 +81,27 @@ router.get(
     );
 
     const site = siteRows[0] ? mapSite(siteRows[0]) : null;
-    let integration = null;
+
+    const integrations = {
+      blogger: null,
+      search_console: null,
+      ga4: null
+    };
 
     if (site) {
       const [integrationRows] = await pool.query(
         `SELECT id, site_id, provider, account_email, external_id,
-                status, last_error, last_connected_at, updated_at
+                status, last_error, last_connected_at, last_synced_at,
+                metadata, updated_at
          FROM integrations
-         WHERE site_id = ? AND provider = 'blogger'
-         LIMIT 1`,
+         WHERE site_id = ?
+           AND provider IN ('blogger', 'search_console', 'ga4')
+         ORDER BY id ASC`,
         [site.id]
       );
-      integration = integrationRows[0]
-        ? mapIntegration(integrationRows[0])
-        : null;
+      for (const row of integrationRows) {
+        integrations[row.provider] = mapIntegration(row);
+      }
     }
 
     const [[counts]] = await pool.query(
@@ -69,36 +110,73 @@ router.get(
          (SELECT COUNT(*) FROM automation_jobs WHERE status = 'pending') AS pending_jobs,
          (SELECT COUNT(*) FROM automation_jobs WHERE status = 'running') AS running_jobs,
          (SELECT COUNT(*) FROM automation_jobs WHERE status = 'completed') AS completed_jobs,
-         (SELECT COUNT(*) FROM automation_jobs WHERE status = 'failed') AS failed_jobs`
+         (SELECT COUNT(*) FROM automation_jobs WHERE status = 'failed') AS failed_jobs,
+         (SELECT COUNT(*) FROM blogger_posts) AS imported_posts`
     );
 
+    let recentPosts = [];
+    if (site) {
+      const [postRows] = await pool.query(
+        `SELECT id, blogger_post_id, title, url, status, labels,
+                published_at, imported_at
+         FROM blogger_posts
+         WHERE site_id = ?
+         ORDER BY published_at DESC, id DESC
+         LIMIT 8`,
+        [site.id]
+      );
+      recentPosts = postRows.map(mapPost);
+    }
+
     const recentJobs = await listRecentJobs(8);
+    const bloggerIntegration = integrations.blogger;
+    const lastImport =
+      bloggerIntegration && bloggerIntegration.metadata
+        ? bloggerIntegration.metadata.lastSync || null
+        : null;
 
     return sendSuccess(res, {
       application: {
         name: "Traffic Booster",
-        version: "1.0.0",
-        phase: 1
+        version: "1.1.0",
+        phase: 2
       },
       site,
-      integration,
+      integration: bloggerIntegration,
+      integrations,
       stats: {
         articles: Number(counts.articles || 0),
         pendingJobs: Number(counts.pending_jobs || 0),
         runningJobs: Number(counts.running_jobs || 0),
         completedJobs: Number(counts.completed_jobs || 0),
-        failedJobs: Number(counts.failed_jobs || 0)
+        failedJobs: Number(counts.failed_jobs || 0),
+        importedPosts: Number(counts.imported_posts || 0)
+      },
+      content: {
+        importedPosts: Number(counts.imported_posts || 0),
+        lastImportAt:
+          lastImport && lastImport.at
+            ? lastImport.at
+            : bloggerIntegration
+              ? bloggerIntegration.lastSyncedAt
+              : null,
+        recentPosts
       },
       recentJobs,
       settings: {
-        // Phase 1 never publishes automatically, regardless of environment.
+        // Phase 2 never publishes automatically, regardless of environment.
         autoPublish: false,
         paidTraffic: false,
-        targetCountries: ["US", "GB", "CA", "AU"],
+        targetCountries: TARGET_COUNTRIES,
         dailyAiBudgetUsd: env.DAILY_AI_BUDGET_USD,
         timezone: site ? site.timezone : "Asia/Dhaka"
       },
-      googleOAuthConfigured: env.googleConfigured
+      googleOAuthConfigured: env.googleConfigured,
+      googleRedirectUris: {
+        blogger: env.GOOGLE_REDIRECT_URI,
+        searchConsole: `${env.APP_URL}/api/integrations/search-console/callback`,
+        ga4: `${env.APP_URL}/api/integrations/ga4/callback`
+      }
     });
   })
 );

@@ -101,8 +101,8 @@ Expected health response:
 {
   "success": true,
   "application": "Traffic Booster",
-  "version": "1.0.0",
-  "phase": 1,
+  "version": "1.1.0",
+  "phase": 2,
   "autoPublish": false,
   "status": "operational",
   "database": "connected"
@@ -124,20 +124,41 @@ If an update breaks the site:
    `npm run build:dashboard`.
 5. Restart the application and verify `/api/health`.
 
-Database rollback is manual. Phase 1 has one additive schema migration, so a
-code rollback normally keeps working with the same database. Back up the
-database before future schema changes.
+Database rollback is manual. Migrations 001 and 002 are additive (new tables
+and columns), so a code rollback normally keeps working with the same
+database. Back up the database before future schema changes.
 
-## Phase 1 go-live boundary
+## Phase 2 go-live boundary
 
-It is safe to let people use the Phase 1 dashboard with these limits:
+It is safe to let people use the Phase 2 dashboard with these limits:
 
 - No automatic publishing.
 - No AI provider keys are used.
 - No social accounts are connected.
 - No paid traffic services are connected.
-- Blogger is connected read-only.
+- Blogger, Search Console and Google Analytics 4 are connected read-only.
+- Sync jobs only read Google reports and write local MySQL tables.
+- The existing content import reads the Blogger post list only (no bodies, no
+  images, no changes).
 
 Do not enable automatic publishing until later phases add source
 verification, editorial checks, rights checks, duplicate checks and a manual
-override. Phase 1 has no publishing switch that can be turned on by accident.
+override. Traffic Booster has no publishing switch that can be turned on by
+accident.
+
+## Phase 2 update quick reference
+
+On cPanel after pulling new code:
+
+```bash
+source /home/CPANEL_USER/nodevenv/traffic-booster/22/bin/activate
+cd /home/CPANEL_USER/traffic-booster
+git pull --ff-only
+npm --prefix apps/dashboard install
+npm run build:dashboard
+npm run db:migrate
+cloudlinux-selector restart --json --interpreter nodejs --app-root traffic-booster
+```
+
+The cron worker also queues one Google sync per connected provider each day.
+No cron command change is needed.

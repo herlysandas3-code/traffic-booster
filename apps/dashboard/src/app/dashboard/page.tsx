@@ -10,6 +10,8 @@ import { useRouter } from "next/navigation";
 import BrandMark from "@/components/BrandMark";
 import { api, API_BASE, ApiError } from "@/lib/api";
 import type {
+  AnalyticsReport,
+  CountryRow,
   Overview,
   SiteTestResult,
   User
@@ -21,8 +23,8 @@ type Notice = {
 };
 
 const OAUTH_ERRORS: Record<string, string> = {
-  access_denied: "Google access was denied. Blogger was not connected.",
-  denied: "Google access was denied. Blogger was not connected.",
+  access_denied: "Google access was denied. Nothing was connected.",
+  denied: "Google access was denied. Nothing was connected.",
   google_error: "Google did not complete the authorization. Please try again.",
   not_configured: "Google OAuth is not configured on the server yet.",
   session: "Your admin session ended before the callback arrived. Sign in and try again.",
@@ -30,10 +32,25 @@ const OAUTH_ERRORS: Record<string, string> = {
   site_missing: "The registered website could not be found. Register it and try again.",
   no_refresh_token:
     "Google did not return a long-lived token. Remove Traffic Booster access from your Google account, then connect again.",
-  no_matching_blog:
-    "No Blogger blog under this Google account matched the registered website URL. Check the URL and the Google account you choose.",
-  oauth_failed: "Blogger could not be connected. Check the server log and try again."
+  oauth_failed: "The account could not be connected. Check the server log and try again."
 };
+
+function oauthErrorMessage(
+  reason: string,
+  label: string,
+  extra?: Record<string, string>
+): string {
+  if (reason === "no_matching_property") {
+    if (label === "Google Analytics 4") {
+      return "No Google Analytics 4 property under this Google account matched the registered website. Check that the GA4 tag is installed on the site, then connect again.";
+    }
+    return "No Search Console property under this Google account matched the registered website. Add the site to Search Console, then connect again.";
+  }
+  if (reason === "no_matching_blog") {
+    return "No Blogger blog under this Google account matched the registered website URL. Check the URL and the Google account you choose.";
+  }
+  return (extra && extra[reason]) || OAUTH_ERRORS[reason] || OAUTH_ERRORS.oauth_failed;
+}
 
 function formatDate(value: string | null | undefined): string {
   if (!value) {
@@ -58,14 +75,90 @@ function formatJobStatus(status: string): string {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
+function formatNumber(value: number | undefined): string {
+  return new Intl.NumberFormat("en-US").format(Number(value) || 0);
+}
+
+function formatPercent(value: number | undefined): string {
+  return `${((Number(value) || 0) * 100).toFixed(2)}%`;
+}
+
+function formatPosition(value: number | undefined): string {
+  const number = Number(value) || 0;
+  return number > 0 ? number.toFixed(1) : "—";
+}
+
+type MergedCountry = {
+  code: string;
+  name: string;
+  target: boolean;
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+  sessions: number;
+  users: number;
+};
+
+function mergeCountries(report: AnalyticsReport): MergedCountry[] {
+  const merged = new Map<string, MergedCountry>();
+
+  for (const row of report.searchConsole.countries) {
+    merged.set(row.code, {
+      code: row.code,
+      name: row.name,
+      target: row.target,
+      clicks: Number(row.clicks) || 0,
+      impressions: Number(row.impressions) || 0,
+      ctr: Number(row.ctr) || 0,
+      position: Number(row.position) || 0,
+      sessions: 0,
+      users: 0
+    });
+  }
+
+  for (const row of report.ga4.countries) {
+    const existing: MergedCountry = merged.get(row.code) || {
+      code: row.code,
+      name: row.name,
+      target: row.target,
+      clicks: 0,
+      impressions: 0,
+      ctr: 0,
+      position: 0,
+      sessions: 0,
+      users: 0
+    };
+    existing.sessions = Number(row.sessions) || 0;
+    existing.users = Number(row.users) || 0;
+    merged.set(row.code, existing);
+  }
+
+  return [...merged.values()]
+    .sort((a, b) => {
+      if (a.target !== b.target) {
+        return a.target ? -1 : 1;
+      }
+      return b.clicks + b.sessions - (a.clicks + a.sessions);
+    })
+    .slice(0, 12);
+}
+
+function targetBadge(row: CountryRow): boolean {
+  return row.target;
+}
+
 export default function DashboardPage() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [data, setData] = useState<Overview | null>(null);
+  const [report, setReport] = useState<AnalyticsReport | null>(null);
+  const [reportDays, setReportDays] = useState(28);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState<Notice | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
   const [origin, setOrigin] = useState("");
 
   const [siteName, setSiteName] = useState("MoviesHub BD World");
@@ -81,24 +174,62 @@ export default function DashboardPage() {
     setData(result);
   }, []);
 
+  const loadReport = useCallback(async (days: number) => {
+    const result = await api<AnalyticsReport>(
+      `/api/analytics/report?days=${days}`
+    );
+    setReport(result);
+  }, []);
+
   useEffect(() => {
     setOrigin(window.location.origin);
 
     const params = new URLSearchParams(window.location.search);
     const bloggerResult = params.get("blogger");
+    const scResult = params.get("searchconsole");
+    const gaResult = params.get("ga4");
+    const reason = params.get("reason") || "oauth_failed";
+
     if (bloggerResult === "connected") {
       setNotice({
         tone: "success",
-        text: "Blogger is connected in read-only test mode. No posts were changed."
+        text: "Blogger is connected in read-only mode. No posts were changed."
       });
     } else if (bloggerResult === "error") {
-      const reason = params.get("reason") || "oauth_failed";
       setNotice({
         tone: "error",
-        text: OAUTH_ERRORS[reason] || OAUTH_ERRORS.oauth_failed
+        text: oauthErrorMessage(reason, "Blogger", {
+          no_matching_blog:
+            "No Blogger blog under this Google account matched the registered website URL. Check the URL and the Google account you choose."
+        })
       });
     }
-    if (bloggerResult) {
+
+    if (scResult === "connected") {
+      setNotice({
+        tone: "success",
+        text: "Search Console is connected. The first sync is queued and runs when the cron worker starts (up to five minutes)."
+      });
+    } else if (scResult === "error") {
+      setNotice({
+        tone: "error",
+        text: oauthErrorMessage(reason, "Search Console")
+      });
+    }
+
+    if (gaResult === "connected") {
+      setNotice({
+        tone: "success",
+        text: "Google Analytics 4 is connected. The first sync is queued and runs when the cron worker starts (up to five minutes)."
+      });
+    } else if (gaResult === "error") {
+      setNotice({
+        tone: "error",
+        text: oauthErrorMessage(reason, "Google Analytics 4")
+      });
+    }
+
+    if (bloggerResult || scResult || gaResult) {
       window.history.replaceState({}, "", window.location.pathname);
     }
   }, []);
@@ -113,9 +244,13 @@ export default function DashboardPage() {
           return;
         }
         setUser(me.user);
-        const overview = await api<Overview>("/api/overview");
+        const [overview, analytics] = await Promise.all([
+          api<Overview>("/api/overview"),
+          api<AnalyticsReport>("/api/analytics/report?days=28")
+        ]);
         if (active) {
           setData(overview);
+          setReport(analytics);
         }
       } catch (caught) {
         if (caught instanceof ApiError && caught.status === 401) {
@@ -147,6 +282,7 @@ export default function DashboardPage() {
     setError("");
     try {
       await loadOverview();
+      await loadReport(reportDays);
       setNotice({ tone: "info", text: "Dashboard data refreshed." });
     } catch (caught) {
       setError(
@@ -156,6 +292,19 @@ export default function DashboardPage() {
       );
     } finally {
       setRefreshing(false);
+    }
+  }
+
+  async function handleDaysChange(days: number) {
+    setReportDays(days);
+    try {
+      await loadReport(days);
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError
+          ? caught.message
+          : "Could not load analytics for this period."
+      );
     }
   }
 
@@ -173,9 +322,10 @@ export default function DashboardPage() {
         body: JSON.stringify({ name: siteName, websiteUrl: siteUrl })
       });
       await loadOverview();
+      await loadReport(reportDays);
       setNotice({
         tone: "success",
-        text: "Website registered. You can connect Blogger now."
+        text: "Website registered. You can connect Blogger, Search Console and GA4 now."
       });
     } catch (caught) {
       setNotice({
@@ -210,6 +360,54 @@ export default function DashboardPage() {
       });
     } finally {
       setTesting(false);
+    }
+  }
+
+  async function handleTestProvider(key: string, path: string) {
+    setBusy(key);
+    setNotice(null);
+    try {
+      const result = await api<{ message: string }>(path, { method: "POST" });
+      setNotice({ tone: "success", text: result.message });
+      await loadOverview();
+    } catch (caught) {
+      setNotice({
+        tone: "error",
+        text:
+          caught instanceof ApiError
+            ? caught.message
+            : "The connection test failed."
+      });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleQueueAction(
+    key: string,
+    path: string,
+    body?: Record<string, unknown>
+  ) {
+    setBusy(key);
+    setNotice(null);
+    try {
+      const result = await api<{ message?: string; jobId?: number }>(path, {
+        method: "POST",
+        body: body ? JSON.stringify(body) : undefined
+      });
+      setNotice({ tone: "info", text: result.message || "Request queued." });
+      await loadOverview();
+      await loadReport(reportDays);
+    } catch (caught) {
+      setNotice({
+        tone: "error",
+        text:
+          caught instanceof ApiError
+            ? caught.message
+            : "The request could not be queued."
+      });
+    } finally {
+      setBusy(null);
     }
   }
 
@@ -289,6 +487,20 @@ export default function DashboardPage() {
     : "#";
   const redirectUri = `${origin}/api/integrations/blogger/callback`;
 
+  const scIntegration = data.integrations.search_console;
+  const gaIntegration = data.integrations.ga4;
+  const scConnected = Boolean(scIntegration && scIntegration.status === "connected");
+  const gaConnected = Boolean(gaIntegration && gaIntegration.status === "connected");
+  const scConnectHref = site
+    ? `${API_BASE}/api/integrations/search-console/connect?siteId=${site.id}`
+    : "#";
+  const gaConnectHref = site
+    ? `${API_BASE}/api/integrations/ga4/connect?siteId=${site.id}`
+    : "#";
+
+  const countryRows = report ? mergeCountries(report) : [];
+  const hasAnyCountryData = countryRows.length > 0;
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -304,6 +516,15 @@ export default function DashboardPage() {
           <a className="side-link side-link-active" href="#overview">
             Overview
           </a>
+          <a className="side-link" href="#analytics">
+            Search &amp; analytics
+          </a>
+          <a className="side-link" href="#google">
+            Google integrations
+          </a>
+          <a className="side-link" href="#content">
+            Existing content
+          </a>
           <a className="side-link" href="#blogger">
             Blogger connection
           </a>
@@ -318,8 +539,11 @@ export default function DashboardPage() {
         <div className="sidebar-foot">
           <div className="phase-box">
             <span>Current phase</span>
-            <strong>Phase 1 &middot; Foundation</strong>
-            <p>Blogger connection and safe automation groundwork.</p>
+            <strong>Phase 2 &middot; Google insights</strong>
+            <p>
+              Search Console, GA4, existing content import and country
+              reporting.
+            </p>
           </div>
 
           <div className="user-chip">
@@ -393,9 +617,9 @@ export default function DashboardPage() {
 
         <section className="stat-grid" aria-label="Key numbers">
           <article className="stat-card">
-            <span className="stat-label">Content library</span>
-            <strong className="stat-value">{data.stats.articles}</strong>
-            <span className="stat-foot">No AI content generated in Phase 1</span>
+            <span className="stat-label">Imported posts</span>
+            <strong className="stat-value">{data.stats.importedPosts}</strong>
+            <span className="stat-foot">Read-only Blogger inventory</span>
           </article>
           <article className="stat-card">
             <span className="stat-label">Pending jobs</span>
@@ -409,7 +633,7 @@ export default function DashboardPage() {
           <article className="stat-card stat-card-good">
             <span className="stat-label">Completed runs</span>
             <strong className="stat-value">{data.stats.completedJobs}</strong>
-            <span className="stat-foot">Safe test jobs processed</span>
+            <span className="stat-foot">Read-only jobs processed</span>
           </article>
           <article
             className={`stat-card ${data.stats.failedJobs > 0 ? "stat-card-bad" : ""}`}
@@ -418,6 +642,585 @@ export default function DashboardPage() {
             <strong className="stat-value">{data.stats.failedJobs}</strong>
             <span className="stat-foot">Retries stop at three attempts</span>
           </article>
+        </section>
+
+        <section className="panel analytics-panel" id="analytics">
+          <div className="panel-head">
+            <div>
+              <p className="eyebrow eyebrow-dark">Country-level reporting</p>
+              <h2>Search &amp; analytics</h2>
+            </div>
+            <div className="button-row">
+              <label className="range-field">
+                <span>Period</span>
+                <select
+                  value={reportDays}
+                  onChange={(event) => handleDaysChange(Number(event.target.value))}
+                  disabled={refreshing}
+                  aria-label="Reporting period"
+                >
+                  <option value={7}>Last 7 days</option>
+                  <option value={28}>Last 28 days</option>
+                  <option value={90}>Last 90 days</option>
+                </select>
+              </label>
+              <button
+                className="button button-ghost"
+                type="button"
+                onClick={handleRefresh}
+                disabled={refreshing}
+              >
+                {refreshing ? "Refreshing..." : "Refresh"}
+              </button>
+            </div>
+          </div>
+
+          {!report ? (
+            <p className="panel-copy">Analytics data is loading...</p>
+          ) : (
+            <>
+              <p className="panel-copy">
+                Read-only data stored from Google Search Console and Google
+                Analytics 4
+                {report.site
+                  ? ` for ${report.range.from} to ${report.range.to}`
+                  : ""}
+                . Target markets are highlighted first.
+              </p>
+
+              <div className="insight-grid">
+                <article className="insight-box">
+                  <div className="insight-head">
+                    <div>
+                      <span className="connection-kicker">Google Search Console</span>
+                      <h3>
+                        {report.searchConsole.connected
+                          ? report.searchConsole.property || "Connected"
+                          : "Not connected"}
+                      </h3>
+                    </div>
+                    <span
+                      className={`status-chip ${
+                        report.searchConsole.connected
+                          ? "status-chip-live"
+                          : "status-chip-idle"
+                      }`}
+                    >
+                      <span
+                        className={
+                          report.searchConsole.connected ? "live-dot" : "idle-dot"
+                        }
+                        aria-hidden="true"
+                      />
+                      {report.searchConsole.connected ? "Connected" : "Off"}
+                    </span>
+                  </div>
+
+                  {report.searchConsole.connected ? (
+                    <>
+                      <div className="insight-metrics">
+                        <div>
+                          <span>Clicks</span>
+                          <strong>{formatNumber(report.searchConsole.summary.clicks)}</strong>
+                        </div>
+                        <div>
+                          <span>Impressions</span>
+                          <strong>{formatNumber(report.searchConsole.summary.impressions)}</strong>
+                        </div>
+                        <div>
+                          <span>CTR</span>
+                          <strong>{formatPercent(report.searchConsole.summary.ctr)}</strong>
+                        </div>
+                        <div>
+                          <span>Avg position</span>
+                          <strong>{formatPosition(report.searchConsole.summary.position)}</strong>
+                        </div>
+                      </div>
+                      {!report.searchConsole.hasData ? (
+                        <p className="mini-note">
+                          No Search Console rows stored for this period yet. Run
+                          a sync from Google integrations, or check that the
+                          site is verified in Search Console.
+                        </p>
+                      ) : null}
+                      <p className="panel-note">
+                        Last synced: {formatDate(report.searchConsole.lastSyncedAt)}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="panel-copy">
+                      Connect Search Console in the Google integrations section
+                      to import clicks, impressions and average positions.
+                    </p>
+                  )}
+                </article>
+
+                <article className="insight-box">
+                  <div className="insight-head">
+                    <div>
+                      <span className="connection-kicker">Google Analytics 4</span>
+                      <h3>
+                        {report.ga4.connected
+                          ? report.ga4.propertyName || report.ga4.property || "Connected"
+                          : "Not connected"}
+                      </h3>
+                    </div>
+                    <span
+                      className={`status-chip ${
+                        report.ga4.connected
+                          ? "status-chip-live"
+                          : "status-chip-idle"
+                      }`}
+                    >
+                      <span
+                        className={report.ga4.connected ? "live-dot" : "idle-dot"}
+                        aria-hidden="true"
+                      />
+                      {report.ga4.connected ? "Connected" : "Off"}
+                    </span>
+                  </div>
+
+                  {report.ga4.connected ? (
+                    <>
+                      <div className="insight-metrics">
+                        <div>
+                          <span>Sessions</span>
+                          <strong>{formatNumber(report.ga4.summary.sessions)}</strong>
+                        </div>
+                        <div>
+                          <span>Users</span>
+                          <strong>{formatNumber(report.ga4.summary.users)}</strong>
+                        </div>
+                        <div>
+                          <span>Pageviews</span>
+                          <strong>{formatNumber(report.ga4.summary.pageviews)}</strong>
+                        </div>
+                        <div>
+                          <span>Engaged sessions</span>
+                          <strong>{formatNumber(report.ga4.summary.engagedSessions)}</strong>
+                        </div>
+                      </div>
+                      {!report.ga4.hasData ? (
+                        <p className="mini-note">
+                          No Google Analytics 4 rows stored for this period yet.
+                          Run a sync from Google integrations, or check that the
+                          GA4 tag sends data.
+                        </p>
+                      ) : null}
+                      <p className="panel-note">Last synced: {formatDate(report.ga4.lastSyncedAt)}</p>
+                    </>
+                  ) : (
+                    <p className="panel-copy">
+                      Connect Google Analytics 4 in the Google integrations
+                      section to import sessions, users and pageviews.
+                    </p>
+                  )}
+                </article>
+              </div>
+
+              <div className="table-wrap analytics-table">
+                <table className="job-table">
+                  <thead>
+                    <tr>
+                      <th>Country</th>
+                      <th>Clicks</th>
+                      <th>Impressions</th>
+                      <th>CTR</th>
+                      <th>Position</th>
+                      <th>Sessions</th>
+                      <th>Users</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {!hasAnyCountryData ? (
+                      <tr>
+                        <td className="empty-cell" colSpan={7}>
+                          No country data yet. Connect Search Console or GA4, run
+                          a sync and refresh after the cron worker runs.
+                        </td>
+                      </tr>
+                    ) : (
+                      countryRows.map((row) => (
+                        <tr key={row.code}>
+                          <td>
+                            <span className="country-cell">
+                              <strong>{row.name}</strong>
+                              {targetBadge(row) ? (
+                                <span className="tag target-tag">Target</span>
+                              ) : null}
+                            </span>
+                          </td>
+                          <td>{formatNumber(row.clicks)}</td>
+                          <td>{formatNumber(row.impressions)}</td>
+                          <td>{row.impressions > 0 ? formatPercent(row.ctr) : "—"}</td>
+                          <td>{formatPosition(row.position)}</td>
+                          <td>{formatNumber(row.sessions)}</td>
+                          <td>{formatNumber(row.users)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <p className="panel-note">
+                Data is read-only and comes from daily sync jobs. A new sync runs
+                automatically each day, or click <strong>Sync now</strong> below.
+              </p>
+            </>
+          )}
+        </section>
+
+        <section className="panel provider-panel" id="google">
+          <div className="panel-head">
+            <div>
+              <p className="eyebrow eyebrow-dark">Read-only insights</p>
+              <h2>Google integrations</h2>
+            </div>
+          </div>
+
+          <p className="panel-copy">
+            Search Console and Google Analytics 4 only read traffic data. They
+            never change your blog, ads or analytics settings. Each one uses its
+            own Google sign-in and permission.
+          </p>
+
+          {!site ? (
+            <p className="panel-copy">
+              Register your website first in the Blogger connection section.
+            </p>
+          ) : (
+            <div className="provider-grid">
+              <article
+                className={`connection-box ${
+                  scConnected ? "connection-box-good" : ""
+                }`}
+              >
+                <div className="connection-top">
+                  <div>
+                    <span className="connection-kicker">Google Search Console</span>
+                    <h3>
+                      {scConnected
+                        ? scIntegration?.externalId || "Connected"
+                        : "Connect the property that tracks your search traffic"}
+                    </h3>
+                  </div>
+                  <span
+                    className={`status-chip ${
+                      scConnected ? "status-chip-live" : "status-chip-idle"
+                    }`}
+                  >
+                    <span
+                      className={scConnected ? "live-dot" : "idle-dot"}
+                      aria-hidden="true"
+                    />
+                    {scConnected ? "Connected" : "Not connected"}
+                  </span>
+                </div>
+
+                {scConnected && scIntegration ? (
+                  <>
+                    <dl className="detail-list">
+                      <div>
+                        <dt>Property</dt>
+                        <dd>{scIntegration.externalId || "Not available"}</dd>
+                      </div>
+                      <div>
+                        <dt>Access</dt>
+                        <dd>{scIntegration.metadata?.permissionLevel || "Read-only"}</dd>
+                      </div>
+                      <div>
+                        <dt>Last synced</dt>
+                        <dd>{formatDate(scIntegration.lastSyncedAt)}</dd>
+                      </div>
+                    </dl>
+                    {scIntegration.lastError ? (
+                      <p className="mini-warning">{scIntegration.lastError}</p>
+                    ) : null}
+                    <div className="button-row">
+                      <button
+                        className="button button-primary"
+                        type="button"
+                        onClick={() =>
+                          handleTestProvider(
+                            "sc-test",
+                            "/api/integrations/search-console/test"
+                          )
+                        }
+                        disabled={busy === "sc-test"}
+                      >
+                        {busy === "sc-test" ? "Testing..." : "Test connection"}
+                      </button>
+                      <button
+                        className="button button-ghost"
+                        type="button"
+                        onClick={() =>
+                          handleQueueAction(
+                            "sc-sync",
+                            "/api/integrations/search-console/sync",
+                            { siteId: site.id }
+                          )
+                        }
+                        disabled={busy === "sc-sync"}
+                      >
+                        {busy === "sc-sync" ? "Queuing..." : "Sync now"}
+                      </button>
+                      <a className="button button-ghost" href={scConnectHref}>
+                        Reconnect
+                      </a>
+                    </div>
+                  </>
+                ) : data.googleOAuthConfigured ? (
+                  <>
+                    <p className="panel-copy">
+                      Google asks for read-only Search Console access. Traffic
+                      Booster finds the property that matches your website and
+                      imports daily clicks, impressions and positions by country.
+                    </p>
+                    <a className="button button-primary" href={scConnectHref}>
+                      Connect Search Console <span aria-hidden="true">&rarr;</span>
+                    </a>
+                  </>
+                ) : (
+                  <div className="setup-callout">
+                    <strong>Google OAuth is not configured yet</strong>
+                    <p>
+                      Add <code>GOOGLE_CLIENT_ID</code> and{" "}
+                      <code>GOOGLE_CLIENT_SECRET</code> to the server{" "}
+                      <code>.env</code>, then restart the app.
+                    </p>
+                    <p>
+                      Authorized redirect URI:
+                      <code>
+                        {data.googleRedirectUris.searchConsole ||
+                          "https://YOUR-APP-DOMAIN/api/integrations/search-console/callback"}
+                      </code>
+                    </p>
+                  </div>
+                )}
+
+                {!scConnected && data.googleOAuthConfigured ? (
+                  <p className="panel-note">
+                    Add this Authorized redirect URI in Google Cloud:
+                    <code>{data.googleRedirectUris.searchConsole}</code>
+                  </p>
+                ) : null}
+              </article>
+
+              <article
+                className={`connection-box ${
+                  gaConnected ? "connection-box-good" : ""
+                }`}
+              >
+                <div className="connection-top">
+                  <div>
+                    <span className="connection-kicker">Google Analytics 4</span>
+                    <h3>
+                      {gaConnected
+                        ? gaIntegration?.metadata?.displayName ||
+                          gaIntegration?.externalId ||
+                          "Connected"
+                        : "Connect the GA4 property installed on your blog"}
+                    </h3>
+                  </div>
+                  <span
+                    className={`status-chip ${
+                      gaConnected ? "status-chip-live" : "status-chip-idle"
+                    }`}
+                  >
+                    <span
+                      className={gaConnected ? "live-dot" : "idle-dot"}
+                      aria-hidden="true"
+                    />
+                    {gaConnected ? "Connected" : "Not connected"}
+                  </span>
+                </div>
+
+                {gaConnected && gaIntegration ? (
+                  <>
+                    <dl className="detail-list">
+                      <div>
+                        <dt>Property</dt>
+                        <dd>{gaIntegration.externalId || "Not available"}</dd>
+                      </div>
+                      <div>
+                        <dt>Account</dt>
+                        <dd>{gaIntegration.metadata?.account || "Not available"}</dd>
+                      </div>
+                      <div>
+                        <dt>Last synced</dt>
+                        <dd>{formatDate(gaIntegration.lastSyncedAt)}</dd>
+                      </div>
+                    </dl>
+                    {gaIntegration.lastError ? (
+                      <p className="mini-warning">{gaIntegration.lastError}</p>
+                    ) : null}
+                    <div className="button-row">
+                      <button
+                        className="button button-primary"
+                        type="button"
+                        onClick={() =>
+                          handleTestProvider("ga-test", "/api/integrations/ga4/test")
+                        }
+                        disabled={busy === "ga-test"}
+                      >
+                        {busy === "ga-test" ? "Testing..." : "Test connection"}
+                      </button>
+                      <button
+                        className="button button-ghost"
+                        type="button"
+                        onClick={() =>
+                          handleQueueAction("ga-sync", "/api/integrations/ga4/sync", {
+                            siteId: site.id
+                          })
+                        }
+                        disabled={busy === "ga-sync"}
+                      >
+                        {busy === "ga-sync" ? "Queuing..." : "Sync now"}
+                      </button>
+                      <a className="button button-ghost" href={gaConnectHref}>
+                        Reconnect
+                      </a>
+                    </div>
+                  </>
+                ) : data.googleOAuthConfigured ? (
+                  <>
+                    <p className="panel-copy">
+                      Google asks for read-only Analytics access. Traffic Booster
+                      matches the GA4 property whose web stream points to your
+                      website and imports sessions and users by country.
+                    </p>
+                    <a className="button button-primary" href={gaConnectHref}>
+                      Connect Google Analytics <span aria-hidden="true">&rarr;</span>
+                    </a>
+                  </>
+                ) : (
+                  <div className="setup-callout">
+                    <strong>Google OAuth is not configured yet</strong>
+                    <p>
+                      Add <code>GOOGLE_CLIENT_ID</code> and{" "}
+                      <code>GOOGLE_CLIENT_SECRET</code> to the server{" "}
+                      <code>.env</code>, then restart the app.
+                    </p>
+                    <p>
+                      Authorized redirect URI:
+                      <code>
+                        {data.googleRedirectUris.ga4 ||
+                          "https://YOUR-APP-DOMAIN/api/integrations/ga4/callback"}
+                      </code>
+                    </p>
+                  </div>
+                )}
+
+                {!gaConnected && data.googleOAuthConfigured ? (
+                  <p className="panel-note">
+                    Add this Authorized redirect URI in Google Cloud:
+                    <code>{data.googleRedirectUris.ga4}</code>
+                  </p>
+                ) : null}
+              </article>
+            </div>
+          )}
+        </section>
+
+        <section className="panel content-panel" id="content">
+          <div className="panel-head">
+            <div>
+              <p className="eyebrow eyebrow-dark">Existing Blogger content</p>
+              <h2>Content inventory</h2>
+            </div>
+            <div className="button-row">
+              <button
+                className="button button-primary"
+                type="button"
+                onClick={() =>
+                  handleQueueAction("import", "/api/integrations/blogger/import", {
+                    siteId: site?.id
+                  })
+                }
+                disabled={!connected || busy === "import"}
+              >
+                {busy === "import" ? "Queuing..." : "Import existing posts"}
+              </button>
+            </div>
+          </div>
+
+          <p className="panel-copy">
+            &ldquo;Import existing posts&rdquo; reads your Blogger post list
+            (title, URL, status, labels and dates) into the local database for
+            analysis. It is read-only: post bodies are not fetched and nothing
+            on the blog changes. The cron worker runs the import within five
+            minutes.
+          </p>
+
+          <dl className="detail-list content-summary">
+            <div>
+              <dt>Imported posts</dt>
+              <dd>{formatNumber(data.content.importedPosts)}</dd>
+            </div>
+            <div>
+              <dt>Last import</dt>
+              <dd>{formatDate(data.content.lastImportAt)}</dd>
+            </div>
+            <div>
+              <dt>Blogger connection</dt>
+              <dd>{connected ? "Connected (read-only)" : "Not connected"}</dd>
+            </div>
+          </dl>
+
+          <div className="table-wrap">
+            <table className="job-table">
+              <thead>
+                <tr>
+                  <th>Post</th>
+                  <th>Status</th>
+                  <th>Labels</th>
+                  <th>Published</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.content.recentPosts.length === 0 ? (
+                  <tr>
+                    <td className="empty-cell" colSpan={4}>
+                      No posts imported yet. Connect Blogger, then click Import
+                      existing posts.
+                    </td>
+                  </tr>
+                ) : (
+                  data.content.recentPosts.map((post) => (
+                    <tr key={post.id}>
+                      <td>
+                        {post.url ? (
+                          <a
+                            className="post-link"
+                            href={post.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            {post.title}
+                          </a>
+                        ) : (
+                          post.title
+                        )}
+                      </td>
+                      <td>
+                        <span className="job-status job-status-pending">
+                          {formatJobStatus(post.status)}
+                        </span>
+                      </td>
+                      <td>
+                        {post.labels.length > 0
+                          ? post.labels.slice(0, 4).join(", ")
+                          : "—"}
+                      </td>
+                      <td>
+                        {post.publishedAt ? formatDate(post.publishedAt) : "—"}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </section>
 
         <div className="content-grid">
@@ -521,7 +1324,7 @@ export default function DashboardPage() {
                       </div>
                       <div>
                         <dt>Access</dt>
-                        <dd>Read-only in Phase 1</dd>
+                        <dd>Read-only</dd>
                       </div>
                     </dl>
                     {integration.lastError ? (
@@ -604,7 +1407,7 @@ export default function DashboardPage() {
               <li>
                 <div>
                   <strong>Automatic publishing</strong>
-                  <span>Drafts and publishing are not active in Phase 1.</span>
+                  <span>Drafts and publishing are not active in Phase 2.</span>
                 </div>
                 <span className="value-chip value-chip-off">Off</span>
               </li>
@@ -642,10 +1445,11 @@ export default function DashboardPage() {
             </ul>
 
             <div className="guardrail-note">
-              <strong>Phase 1 goal</strong>
+              <strong>Phase 2 goal</strong>
               <p>
-                A secure dashboard, a working database, a cron worker and a
-                verified Blogger link. Nothing is published automatically.
+                Real search and analytics data, read-only and stored daily, plus
+                a read-only inventory of existing posts. Nothing is published
+                automatically.
               </p>
             </div>
           </section>
@@ -678,9 +1482,11 @@ export default function DashboardPage() {
           </div>
 
           <p className="panel-copy">
-            &ldquo;Queue test job&rdquo; adds a safe <code>system.noop</code> job.
-            It writes one log row and changes no website content. The cPanel cron
-            worker processes it within five minutes.
+            The queue holds read-only jobs: safe <code>system.noop</code> tests,
+            Google report syncs and the existing post import. They change no
+            website content. The cPanel cron worker processes them within five
+            minutes and also queues a daily refresh for connected Google
+            providers.
           </p>
 
           <div className="table-wrap">

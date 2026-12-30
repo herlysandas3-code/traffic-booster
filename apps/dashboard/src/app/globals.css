@@ -1389,6 +1389,197 @@ input:focus-visible {
   font-size: 11.5px;
 }
 
+/* ---------- Phase 2: analytics, Google integrations, content ---------- */
+
+select {
+  font: inherit;
+}
+
+.range-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.range-field select {
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+  padding: 6px 4px;
+  cursor: pointer;
+}
+
+.range-field select:focus-visible {
+  outline: 3px solid rgba(15, 138, 101, 0.28);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+.analytics-panel,
+.provider-panel {
+  margin-bottom: 18px;
+}
+
+.content-panel {
+  margin-top: 18px;
+}
+
+.analytics-panel .panel-head,
+.content-panel .panel-head {
+  align-items: center;
+}
+
+.insight-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.insight-box {
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #fbfcfa;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.insight-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.insight-head h3 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.insight-head .connection-kicker {
+  margin-bottom: 4px;
+}
+
+.insight-box .panel-copy {
+  margin: 0;
+}
+
+.insight-box .panel-note {
+  margin: 0;
+  padding-top: 10px;
+}
+
+.insight-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.insight-metrics div {
+  padding: 11px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: #ffffff;
+  min-width: 0;
+}
+
+.insight-metrics span {
+  display: block;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+
+.insight-metrics strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.mini-note {
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid #f5dca8;
+  border-radius: 10px;
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.analytics-table {
+  margin-top: 4px;
+}
+
+.country-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.country-cell strong {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.target-tag {
+  background: var(--brand-soft);
+  color: var(--brand-deep);
+}
+
+.provider-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.provider-grid .connection-top h3 {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.provider-grid .panel-note code {
+  display: inline-block;
+  margin-top: 4px;
+}
+
+.content-summary {
+  margin-top: 0;
+}
+
+.post-link {
+  color: var(--brand-deep);
+  font-weight: 600;
+}
+
+.post-link:hover {
+  text-decoration: underline;
+}
+
 /* ---------- Responsive ---------- */
 
 @media (max-width: 1180px) {
@@ -1487,6 +1678,11 @@ input:focus-visible {
   .login-panel {
     padding: 36px 22px 42px;
   }
+
+  .insight-grid,
+  .provider-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 760px) {
@@ -1542,6 +1738,25 @@ input:focus-visible {
   .detail-list {
     grid-template-columns: 1fr;
     gap: 10px;
+  }
+
+  .insight-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .content-panel .panel-head .button-row,
+  .analytics-panel .panel-head .button-row {
+    width: 100%;
+  }
+
+  .content-panel .panel-head .button,
+  .analytics-panel .panel-head .button {
+    flex: 1 1 140px;
+  }
+
+  .range-field {
+    flex: 1 1 100%;
+    justify-content: space-between;
   }
 
   .queue-panel .panel-head .button-row {

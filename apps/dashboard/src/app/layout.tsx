@@ -5,7 +5,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Traffic Booster",
   description:
-    "Dashboard for the Traffic Booster organic growth engine. Phase 1: foundation and Blogger connection.",
+    "Dashboard for the Traffic Booster organic growth engine. Phase 2: Blogger, Search Console and Google Analytics 4 integrations.",
   icons: {
     icon: "/logo.svg"
   }

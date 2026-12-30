@@ -1,4 +1,4 @@
-# Phase 1 installation on cPanel
+# Installation on cPanel (Phase 1 and Phase 2)
 
 This guide targets Node.js 22, MySQL and cPanel Cron Jobs. Commands use these
 placeholders:
@@ -47,7 +47,7 @@ Use the complete names shown on the final cPanel confirmation screen.
 
 ### Option A: cPanel Git Version Control (recommended)
 
-1. Push the Phase 1 code to the `traffic-booster` GitHub repository. See
+1. Push the code to the `traffic-booster` GitHub repository. See
    [DEPLOYMENT.md](DEPLOYMENT.md) for the local Git commands.
 2. Open **cPanel -> Git Version Control -> Create**.
 3. Clone URL: `https://github.com/herlysandas3-code/traffic-booster.git`
@@ -244,8 +244,9 @@ then 10 minutes, up to three attempts.
 
 ## 10. Connect Google OAuth
 
-Follow [OAUTH_SETUP.md](OAUTH_SETUP.md). Phase 1 OAuth is optional for starting
-the dashboard, but required for the first integration test.
+Follow [OAUTH_SETUP.md](OAUTH_SETUP.md). Blogger OAuth is optional for starting
+the dashboard, but required for the first integration test. The same guide
+covers the Phase 2 Search Console and GA4 connections.
 
 ## 11. Phase 1 acceptance checks
 
@@ -265,6 +266,51 @@ Mark each item only after checking it on the real server.
 - [ ] Test job completes through the cron worker.
 - [ ] Automatic publishing shows `Off`.
 
+## 12. Phase 2 upgrade (existing Phase 1 install)
+
+In cPanel Terminal, activate the app's Node.js environment and update:
+
+```bash
+source /home/CPANEL_USER/nodevenv/traffic-booster/22/bin/activate
+cd /home/CPANEL_USER/traffic-booster
+git pull --ff-only
+npm --prefix apps/dashboard install
+npm run build:dashboard
+npm run db:migrate
+cloudlinux-selector restart --json --interpreter nodejs --app-root traffic-booster
+```
+
+No new npm packages or `.env` values are needed for Phase 2. The migration
+`002_google_integrations.sql` adds the new tables and columns. Rebuilding the
+dashboard and restarting the app are required, because the server checks for
+the dashboard files at startup.
+
+Then follow [OAUTH_SETUP.md](OAUTH_SETUP.md) section 10 to enable the three
+Google APIs, add the two new redirect URIs and the two read-only scopes, and
+connect Search Console and Google Analytics 4 in the dashboard.
+
+## 13. Phase 2 acceptance checks
+
+Mark each item only after checking it on the real server.
+
+- [ ] `npm run db:migrate` applied `002_google_integrations.sql`.
+- [ ] `/api/health` reports `version: 1.1.0` and `phase: 2`.
+- [ ] The dashboard shows **Phase 2** and the **Search & analytics**,
+  **Google integrations** and **Content inventory** sections.
+- [ ] Google Cloud has the Search Console API, Analytics Data API and Analytics
+  Admin API enabled, plus both new redirect URIs and both read-only scopes.
+- [ ] Search Console shows **Connected** with the matching property URL, and
+  **Test connection** succeeds.
+- [ ] Google Analytics 4 shows **Connected** with the matching property name,
+  and **Test connection** succeeds.
+- [ ] **Sync now** queues a sync job; after the cron worker runs, the job is
+  `Completed` and the country table shows data.
+- [ ] **Import existing posts** queues an import job; the imported post count
+  matches the Blogger post list (read-only, no blog change).
+- [ ] Changing the period (7, 28, 90 days) updates the report.
+- [ ] Existing Blogger posts and theme are unchanged.
+- [ ] Automatic publishing still shows `Off`.
+
 ## Troubleshooting
 
 | Symptom | Check |
@@ -276,4 +322,7 @@ Mark each item only after checking it on the real server.
 | Login says too many attempts | Wait 15 minutes or restart after fixing the issue; the limiter is per IP. |
 | Connect button says OAuth is not configured | Add Google client ID and secret, then restart the app. |
 | Cron job does nothing | Use the absolute Node 22 path in the cron command and check `storage/logs/cron.log`. |
-| OAuth redirect URI error | The URI in `.env` and Google Cloud must match character for character, including `https://` and no trailing slash. |
+| OAuth redirect URI error | The URI in `.env` and Google Cloud must match character for character, including `https://` and no trailing slash. For Search Console and GA4, `APP_URL` builds the callback URLs, so it must be the real HTTPS dashboard domain. |
+| Search Console or GA4 says no matching property | No property under that Google account matches the registered website URL. | Add the site to Search Console, or install the GA4 tag with the website URL, then connect again. |
+| Sync job completes but the report is empty | The property has no rows in the last 90 days, or the cron worker has not run yet. | Check the property in Google, run `node src/workers/cron-worker.js` manually once, then refresh the report. |
+| Google connect fails with `oauth_failed` | One of the three Google APIs is disabled, a redirect URI is missing, or the scope is not allowed on the consent screen. | Complete section 10 of [OAUTH_SETUP.md](OAUTH_SETUP.md), then retry. |

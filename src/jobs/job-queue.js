@@ -194,6 +194,29 @@ async function failJob(job, error, now = new Date()) {
   return { willRetry: true, nextRun };
 }
 
+/**
+ * Returns the id of a pending or running job of this type for the site, or null.
+ * Payloads are always written with JSON.stringify, so the "siteId":N fragment
+ * is stable for this lookup.
+ */
+async function hasActiveJob(jobType, siteId) {
+  const id = Number(siteId);
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    return null;
+  }
+  const [rows] = await pool.query(
+    `SELECT id
+     FROM automation_jobs
+     WHERE job_type = ?
+       AND status IN ('pending', 'running')
+       AND payload LIKE ?
+     ORDER BY id DESC
+     LIMIT 1`,
+    [jobType, `%"siteId":${id}%`]
+  );
+  return rows[0] ? rows[0].id : null;
+}
+
 async function listRecentJobs(limit = 20) {
   const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
   const [rows] = await pool.query(
@@ -216,6 +239,7 @@ module.exports = {
   claimNextJob,
   completeJob,
   failJob,
+  hasActiveJob,
   listRecentJobs,
   newJobKey,
   parsePayload

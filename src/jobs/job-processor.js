@@ -6,24 +6,70 @@ const {
   completeJob,
   failJob
 } = require("./job-queue");
+const {
+  syncSearchConsole,
+  syncGa4,
+  importBloggerPosts
+} = require("../services/google/google-sync.service");
+
+async function writeJobLog(job, agentName, message, context = {}) {
+  await pool.query(
+    `INSERT INTO automation_logs
+       (job_id, agent_name, log_level, message, context)
+     VALUES (?, ?, 'info', ?, ?)`,
+    [job.id, agentName, message, JSON.stringify({ jobType: job.jobType, ...context })]
+  );
+}
 
 /**
- * Phase 1 has one safe test handler. AI, content and publishing handlers
- * are added in later phases. AUTO_PUBLISH stays disabled in Phase 1.
+ * Handlers are read-only in Phase 2: test jobs, Google report syncs and the
+ * existing Blogger content import. AI, content and publishing handlers arrive
+ * in later phases. AUTO_PUBLISH stays disabled.
  */
 const handlers = {
   "system.noop": async (job) => {
-    await pool.query(
-      `INSERT INTO automation_logs
-         (job_id, agent_name, log_level, message, context)
-       VALUES (?, 'system', 'info', ?, ?)`,
-      [
-        job.id,
-        "Test job completed successfully. No website content was changed.",
-        JSON.stringify({ jobType: job.jobType })
-      ]
+    await writeJobLog(
+      job,
+      "system",
+      "Test job completed successfully. No website content was changed."
     );
     return { message: "Test job completed." };
+  },
+
+  "search_console.sync": async (job) => {
+    const result = await syncSearchConsole(job.payload.siteId);
+    await writeJobLog(
+      job,
+      "analytics",
+      `Search Console sync completed. ${result.rows} daily rows stored. No website content was changed.`,
+      { rows: result.rows }
+    );
+    return { message: "Search Console sync completed.", rows: result.rows };
+  },
+
+  "ga4.sync": async (job) => {
+    const result = await syncGa4(job.payload.siteId);
+    await writeJobLog(
+      job,
+      "analytics",
+      `Google Analytics 4 sync completed. ${result.rows} daily rows stored. No website content was changed.`,
+      { rows: result.rows }
+    );
+    return { message: "Google Analytics 4 sync completed.", rows: result.rows };
+  },
+
+  "blogger.import_posts": async (job) => {
+    const result = await importBloggerPosts(job.payload.siteId);
+    await writeJobLog(
+      job,
+      "content",
+      `Existing Blogger post import completed. ${result.rows} posts indexed (read-only).`,
+      { rows: result.rows }
+    );
+    return {
+      message: "Existing Blogger post import completed.",
+      rows: result.rows
+    };
   }
 };
 
