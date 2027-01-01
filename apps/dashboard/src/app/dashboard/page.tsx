@@ -17,6 +17,7 @@ import type {
   Overview,
   ResearchReport,
   SiteTestResult,
+  SocialReport,
   User
 } from "@/lib/types";
 
@@ -200,6 +201,7 @@ export default function DashboardPage() {
   const [researchCountry, setResearchCountry] = useState("all");
   const [researchStatus, setResearchStatus] = useState("active");
   const [content, setContent] = useState<ContentReport | null>(null);
+  const [social, setSocial] = useState<SocialReport | null>(null);
   const [openDraft, setOpenDraft] = useState<AiDraft | null>(null);
   const [competitorDomain, setCompetitorDomain] = useState("");
   const [competitorLabel, setCompetitorLabel] = useState("");
@@ -234,6 +236,11 @@ export default function DashboardPage() {
   const loadContent = useCallback(async () => {
     const result = await api<ContentReport>("/api/content/drafts");
     setContent(result);
+  }, []);
+
+  const loadSocial = useCallback(async () => {
+    const result = await api<SocialReport>("/api/social/report");
+    setSocial(result);
   }, []);
 
   const loadResearch = useCallback(
@@ -320,18 +327,20 @@ export default function DashboardPage() {
           return;
         }
         setUser(me.user);
-        const [overview, analytics, researchReport, contentReport] =
+        const [overview, analytics, researchReport, contentReport, socialReport] =
           await Promise.all([
             api<Overview>("/api/overview"),
             api<AnalyticsReport>("/api/analytics/report?days=28"),
             api<ResearchReport>("/api/research/report?status=active"),
-            api<ContentReport>("/api/content/drafts")
+            api<ContentReport>("/api/content/drafts"),
+            api<SocialReport>("/api/social/report")
           ]);
         if (active) {
           setData(overview);
           setReport(analytics);
           setResearch(researchReport);
           setContent(contentReport);
+          setSocial(socialReport);
         }
       } catch (caught) {
         if (caught instanceof ApiError && caught.status === 401) {
@@ -366,6 +375,7 @@ export default function DashboardPage() {
       await loadReport(reportDays);
       await loadResearch();
       await loadContent();
+      await loadSocial();
       setNotice({ tone: "info", text: "Dashboard data refreshed." });
     } catch (caught) {
       setError(
@@ -883,6 +893,80 @@ export default function DashboardPage() {
     }
   }
 
+  async function handleTestSocialChannel(channelKey: string) {
+    setBusy(`social-test-${channelKey}`);
+    setNotice(null);
+    try {
+      const result = await api<{ message: string; account?: string }>(
+        `/api/social/channels/${channelKey}/test`,
+        { method: "POST" }
+      );
+      setNotice({
+        tone: "success",
+        text: result.message || "Social channel connection is valid."
+      });
+      await loadSocial();
+    } catch (caught) {
+      setNotice({
+        tone: "error",
+        text:
+          caught instanceof ApiError
+            ? caught.message
+            : "The social channel test failed."
+      });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleSharePost(postId: number, channelKey: string) {
+    const channel = social?.channels.find((item) => item.key === channelKey);
+    if (!social || !social.settings.enabled) {
+      setNotice({
+        tone: "error",
+        text: "Social sharing is disabled. Set SOCIAL_SHARE_ENABLED=true in the server .env file, then restart the app."
+      });
+      return;
+    }
+    if (!channel || !channel.configured) {
+      setNotice({
+        tone: "error",
+        text: "This channel is not configured on the server yet."
+      });
+      return;
+    }
+    const ok = window.confirm(
+      `Share this post on ${channel.label} now? The cron worker sends one message with the post title and link.`
+    );
+    if (!ok) {
+      return;
+    }
+    setBusy(`social-share-${postId}-${channelKey}`);
+    setNotice(null);
+    try {
+      const result = await api<{ message?: string }>("/api/social/shares", {
+        method: "POST",
+        body: JSON.stringify({ postId, channel: channelKey })
+      });
+      setNotice({
+        tone: "info",
+        text: result.message || "Share queued."
+      });
+      await loadSocial();
+      await loadOverview();
+    } catch (caught) {
+      setNotice({
+        tone: "error",
+        text:
+          caught instanceof ApiError
+            ? caught.message
+            : "The share could not be queued."
+      });
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function handleLogout() {
     try {
       await api("/api/auth/logout", { method: "POST" });
@@ -986,6 +1070,9 @@ export default function DashboardPage() {
           <a className="side-link" href="#blogger">
             Blogger connection
           </a>
+          <a className="side-link" href="#social">
+            Social distribution
+          </a>
           <a className="side-link" href="#queue">
             Job queue
           </a>
@@ -997,10 +1084,10 @@ export default function DashboardPage() {
         <div className="sidebar-foot">
           <div className="phase-box">
             <span>Current phase</span>
-            <strong>Phase 5 &middot; Manual Blogger publishing</strong>
+            <strong>Phase 6 &middot; Manual social distribution</strong>
             <p>
-              Checked drafts go to Blogger only after you approve them and
-              click Publish. Nothing is published automatically.
+              Live posts reach a social channel only after you click Share.
+              Nothing is posted or published automatically.
             </p>
           </div>
 
@@ -2843,23 +2930,342 @@ export default function DashboardPage() {
                   <span>
                     AI writes drafts only, after you click Draft on one
                     opportunity. It never approves or publishes a draft.
-                    Social distribution arrives in a later phase.
                   </span>
                 </div>
                 <span className="value-chip">Drafts only</span>
               </li>
+              <li>
+                <div>
+                  <strong>Social distribution</strong>
+                  <span>
+                    A human clicks Share on one live post. One post goes to
+                    one channel at most once, within the daily limit.
+                    Automatic sharing is never available.
+                  </span>
+                </div>
+                <span
+                  className={`value-chip ${
+                    data.settings.socialShareEnabled ? "" : "value-chip-off"
+                  }`}
+                >
+                  {data.settings.socialShareEnabled
+                    ? "Manual only"
+                    : "Disabled"}
+                </span>
+              </li>
+              <li>
+                <div>
+                  <strong>Traffic sources</strong>
+                  <span>
+                    Organic search, direct visits and real social referrals.
+                    No fake visits, traffic exchanges or click rewards.
+                  </span>
+                </div>
+                <span className="value-chip">Organic only</span>
+              </li>
             </ul>
 
             <div className="guardrail-note">
-              <strong>Phase 5 goal</strong>
+              <strong>Phase 6 goal</strong>
               <p>
-                Move checked drafts to Blogger with one manual action. A human
-                approves every draft and confirms publishing. Nothing is
-                published automatically, and no paid traffic is used.
+                Share live posts on channels you control, one manual click at
+                a time. A human chooses every post and channel. Nothing is
+                shared automatically, and no paid traffic is used.
               </p>
             </div>
           </section>
         </div>
+
+        <section className="panel" id="social">
+          <div className="panel-head">
+            <div>
+              <p className="eyebrow eyebrow-dark">Phase 6 &middot; social distribution</p>
+              <h2>Social distribution</h2>
+            </div>
+            <div className="button-row">
+              <button
+                className="button button-ghost"
+                type="button"
+                onClick={handleRefresh}
+                disabled={refreshing}
+              >
+                {refreshing ? "Refreshing..." : "Refresh"}
+              </button>
+            </div>
+          </div>
+
+          <p className="panel-copy">
+            Pick one live Blogger post and click <strong>Share</strong> for a
+            connected channel. The cron worker sends one short message with
+            the post title and link. Sharing is manual only: one post goes to
+            one channel at most once, with a daily limit per channel. No
+            automatic sharing, no fake visits and no paid promotion.
+          </p>
+
+          {!social ? (
+            <p className="panel-copy">Social data is loading...</p>
+          ) : (
+            <>
+              <dl className="detail-list content-summary">
+                <div>
+                  <dt>Shared posts</dt>
+                  <dd>{formatNumber(social.usage.sentShares)}</dd>
+                </div>
+                <div>
+                  <dt>Shares today</dt>
+                  <dd>{formatNumber(social.usage.todayShares)}</dd>
+                </div>
+                <div>
+                  <dt>Failed shares</dt>
+                  <dd>{formatNumber(social.usage.failedShares)}</dd>
+                </div>
+                <div>
+                  <dt>Daily limit</dt>
+                  <dd>{social.settings.dailyLimit} per channel</dd>
+                </div>
+              </dl>
+
+              {!social.settings.enabled ? (
+                <div className="setup-callout">
+                  <strong>Social sharing is off</strong>
+                  <p>
+                    To enable manual sharing, add{" "}
+                    <code>SOCIAL_SHARE_ENABLED=true</code> to the server{" "}
+                    <code>.env</code>, then restart the app. Automatic sharing
+                    is never available.
+                  </p>
+                </div>
+              ) : (
+                <p className="panel-note">
+                  Manual sharing is on. A post is sent only after you click
+                  Share and confirm. Automatic sharing stays off.
+                </p>
+              )}
+
+              <div className="table-wrap">
+                <table className="job-table">
+                  <thead>
+                    <tr>
+                      <th>Channel</th>
+                      <th>Status</th>
+                      <th>Account</th>
+                      <th>Shares today</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {social.channels.map((channel) => (
+                      <tr key={channel.key}>
+                        <td>
+                          <strong>{channel.label}</strong>
+                        </td>
+                        <td>
+                          <span
+                            className={`job-status ${
+                              channel.configured
+                                ? "job-status-completed"
+                                : "job-status-pending"
+                            }`}
+                          >
+                            {channel.configured ? "Configured" : "Not configured"}
+                          </span>
+                        </td>
+                        <td>
+                          {channel.account || "—"}
+                          {!channel.configured ? (
+                            <span className="opportunity-reasons">
+                              Add {channel.requiredKeys.join(", ")} to .env
+                            </span>
+                          ) : null}
+                        </td>
+                        <td>
+                          {formatNumber(channel.dailyCount)} / {channel.dailyLimit}
+                        </td>
+                        <td>
+                          {channel.configured ? (
+                            <button
+                              className="mini-button"
+                              type="button"
+                              onClick={() => handleTestSocialChannel(channel.key)}
+                              disabled={busy === `social-test-${channel.key}`}
+                            >
+                              {busy === `social-test-${channel.key}`
+                                ? "Testing..."
+                                : "Test connection"}
+                            </button>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="table-wrap">
+                <table className="job-table">
+                  <thead>
+                    <tr>
+                      <th>Live post</th>
+                      <th>Published</th>
+                      {social.channels.map((channel) => (
+                        <th key={channel.key}>{channel.label}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {social.posts.length === 0 ? (
+                      <tr>
+                        <td className="empty-cell" colSpan={2 + social.channels.length}>
+                          No live posts yet. Import your Blogger posts or
+                          publish a draft first, then refresh.
+                        </td>
+                      </tr>
+                    ) : (
+                      social.posts.map((post) => (
+                        <tr key={post.id}>
+                          <td>
+                            <a
+                              className="post-link"
+                              href={post.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              {post.title}
+                            </a>
+                          </td>
+                          <td>
+                            {post.publishedAt ? formatDate(post.publishedAt) : "—"}
+                          </td>
+                          {social.channels.map((channel) => {
+                            const state = post.shares[channel.key];
+                            return (
+                              <td key={channel.key}>
+                                {state === "sent" ? (
+                                  <span className="job-status job-status-completed">
+                                    Shared
+                                  </span>
+                                ) : !social.settings.enabled ||
+                                  !channel.configured ? (
+                                  <span className="opportunity-reasons">
+                                    {state === "queued" ? "Queued" : "—"}
+                                  </span>
+                                ) : state === "queued" ? (
+                                  <span className="job-status job-status-pending">
+                                    Queued
+                                  </span>
+                                ) : (
+                                  <button
+                                    className="mini-button"
+                                    type="button"
+                                    onClick={() =>
+                                      handleSharePost(post.id, channel.key)
+                                    }
+                                    disabled={
+                                      busy ===
+                                      `social-share-${post.id}-${channel.key}`
+                                    }
+                                    title={`Share this post on ${channel.label}`}
+                                  >
+                                    {busy ===
+                                    `social-share-${post.id}-${channel.key}`
+                                      ? "Queuing..."
+                                      : state === "failed"
+                                        ? "Retry"
+                                        : "Share"}
+                                  </button>
+                                )}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="table-wrap">
+                <table className="job-table">
+                  <thead>
+                    <tr>
+                      <th>Share</th>
+                      <th>Post</th>
+                      <th>Channel</th>
+                      <th>Status</th>
+                      <th>Requested</th>
+                      <th>Shared</th>
+                      <th>Result</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {social.shares.length === 0 ? (
+                      <tr>
+                        <td className="empty-cell" colSpan={7}>
+                          No social shares yet. Pick a live post above and
+                          click Share.
+                        </td>
+                      </tr>
+                    ) : (
+                      social.shares.map((share) => {
+                        const channel = social.channels.find(
+                          (item) => item.key === share.channel
+                        );
+                        return (
+                          <tr key={share.id}>
+                            <td className="mono-cell">#{share.id}</td>
+                            <td>{share.postTitle}</td>
+                            <td>{channel ? channel.label : share.channel}</td>
+                            <td>
+                              <span
+                                className={`job-status ${draftStatusClass(
+                                  share.status === "sent"
+                                    ? "published"
+                                    : share.status === "failed"
+                                      ? "rejected"
+                                      : "draft"
+                                )}`}
+                              >
+                                {formatJobStatus(share.status)}
+                              </span>
+                              {share.errorMessage ? (
+                                <span
+                                  className="job-error"
+                                  title={share.errorMessage}
+                                >
+                                  {share.errorMessage}
+                                </span>
+                              ) : null}
+                            </td>
+                            <td>{formatDate(share.requestedAt)}</td>
+                            <td>
+                              {share.sharedAt ? formatDate(share.sharedAt) : "—"}
+                            </td>
+                            <td>
+                              {share.externalUrl ? (
+                                <a
+                                  className="post-link"
+                                  href={share.externalUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                >
+                                  View post
+                                </a>
+                              ) : (
+                                "—"
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </section>
 
         <section className="panel queue-panel" id="queue">
           <div className="panel-head">
@@ -2890,12 +3296,15 @@ export default function DashboardPage() {
           <p className="panel-copy">
             The queue holds safe <code>system.noop</code> tests, Google report
             and query syncs, the existing post import, keyword research
-            analysis, competitor public post fetches, AI draft generation and
-            manual Blogger publishing. AI drafts are saved locally only. The
-            only job that changes Blogger is <code>blogger.publish</code>, and
-            it runs after you approve a draft and click Publish. The cPanel cron
-            worker processes jobs within five minutes and also queues a daily
-            refresh and analysis for connected Google providers.
+            analysis, competitor public post fetches, AI draft generation,
+            manual Blogger publishing and manual social sharing. AI drafts are
+            saved locally only. The only job that changes Blogger is{" "}
+            <code>blogger.publish</code>, and it runs after you approve a draft
+            and click Publish. The only job that posts to a social channel is{" "}
+            <code>social.share</code>, and it runs after you click Share on one
+            live post. The cPanel cron worker processes jobs within five
+            minutes and also queues a daily refresh and analysis for connected
+            Google providers.
           </p>
 
           <div className="table-wrap">

@@ -10,7 +10,9 @@ production: original article drafts from keyword opportunities, with editorial
 checks, duplicate checks, a human rights review and a daily AI budget limit.
 Phase 5 adds manual publishing to Blogger: one approved draft, a human rights
 confirmation, a check override with a written reason when needed, and a click
-on Publish.
+on Publish. Phase 6 adds manual social distribution: connect a Telegram
+channel, an X account or a Facebook Page in `.env`, then click Share on one
+live post.
 
 **Automatic publishing is off.** Publishing to Blogger is manual only. Google
 reports stay read-only. AI drafts stay in the local database until a human
@@ -67,9 +69,14 @@ post.
   given.
 - Publish history in `publish_log`, remote post ID and URL stored locally, and
   new posts added to the local post inventory.
+- Manual social distribution: one live Blogger post is shared to one connected
+  channel (Telegram channel, X or Facebook Page) only after you click Share
+  and confirm. The message is the post title plus link. One post is shared at
+  most once per channel, within `SOCIAL_DAILY_LIMIT` per channel per UTC day.
+- Share history in `social_shares`, remote post ID and URL stored locally, and
+  read-only channel connection tests. No automatic or scheduled sharing.
 
-Later phases add social distribution, Adsterra reporting and autonomous
-optimization.
+Later phases add Adsterra reporting and autonomous optimization.
 
 ## Requirements
 
@@ -193,9 +200,12 @@ traffic-booster/
 | `DELETE` | `/api/content/drafts/:id` | Yes | Delete a local draft. |
 | `POST` | `/api/content/drafts/:id/publish` | Yes | Queue manual publishing of one approved draft to Blogger. |
 | `GET` | `/api/jobs` | Yes | Recent automation jobs. |
+| `GET` | `/api/social/report` | Yes | Connected social channels, live posts, share history and limits. |
+| `POST` | `/api/social/channels/:channel/test` | Yes | Read-only connection test for telegram, x or facebook. |
+| `POST` | `/api/social/shares` | Yes | Queue one manual share of one live post to one channel. |
 | `POST` | `/api/jobs/test` | Yes | Queue a safe test job. |
 
-## Safety rules built into Phase 5
+## Safety rules built into Phase 6
 
 - Automatic publishing is off. The only code path that creates a Blogger post
   is the manual `blogger.publish` job, after a human approves a draft and
@@ -240,6 +250,18 @@ traffic-booster/
   and override reason.
 - A draft needs a human rights and accuracy confirmation before approval.
   Approval is a local state only.
+- Social sharing is manual only. The only code path that posts to a social
+  channel is the `social.share` job, after a human clicks Share on one live
+  post. No automatic, scheduled or bulk sharing exists.
+- `SOCIAL_SHARE_ENABLED=false` turns social sharing off completely.
+- One post is shared at most once per channel. One job attempt only, no
+  automatic retry, and `SOCIAL_DAILY_LIMIT` caps sent shares per channel per
+  UTC day.
+- Only live Blogger posts with a public URL can be shared. The message comes
+  from the post title and link, not from AI.
+- Social credentials stay on the server in `.env`. They are never sent to the
+  dashboard, logged or stored in the database.
+- Channel connection tests are read-only and create no post.
 
 ## Setup guides
 
@@ -292,9 +314,24 @@ Cost is an estimate: `(input tokens × AI_INPUT_PRICE_PER_MTOK + output tokens
 provider pricing page. The budget guard adds a safety estimate for the next
 draft before each call.
 
+## How social sharing works
+
+1. Add the channel keys to `.env` and set `SOCIAL_SHARE_ENABLED=true`, then
+   restart the app. A channel with empty keys stays unconfigured.
+2. Open **Social distribution**, test the channel, pick one live post and click
+   **Share**. Confirm the prompt.
+3. The job `social.share` is queued with one attempt only. The cron worker
+   sends one message with the post title and link.
+4. The share row in `social_shares` becomes `sent` with the remote post ID and
+   URL, or `failed` with the error text. A failed share can be retried once
+   you fix the cause; a sent share cannot be sent again.
+
+The supported channels are a Telegram channel (bot token and chat ID), X
+(OAuth 1.0a user keys) and a Facebook Page (Page ID and Page access token).
+
 ## Important limits
 
-Phase 4 does not promise rankings, traffic, CPM or revenue. It shows real
+Phase 6 does not promise rankings, traffic, CPM or revenue. It shows real
 read-only data from Google Search Console and GA4 when those accounts are
 connected. Competitor data is limited to public post lists, so it shows topic
 overlap, not competitor traffic or rankings. Google requires an exact redirect

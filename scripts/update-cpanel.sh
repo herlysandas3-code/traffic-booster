@@ -75,6 +75,16 @@ if [ -f "$APP_DIR/.env" ]; then
   add_env AI_MODEL ""
   add_env AI_INPUT_PRICE_PER_MTOK 0.5
   add_env AI_OUTPUT_PRICE_PER_MTOK 2.5
+  add_env SOCIAL_SHARE_ENABLED false
+  add_env SOCIAL_DAILY_LIMIT 3
+  add_env TELEGRAM_BOT_TOKEN ""
+  add_env TELEGRAM_CHAT_ID ""
+  add_env X_API_KEY ""
+  add_env X_API_SECRET ""
+  add_env X_ACCESS_TOKEN ""
+  add_env X_ACCESS_SECRET ""
+  add_env FACEBOOK_PAGE_ID ""
+  add_env FACEBOOK_PAGE_ACCESS_TOKEN ""
   chmod 600 "$APP_DIR/.env"
 else
   echo "Warning: ${APP_DIR}/.env was not found. The app will not start correctly."
@@ -99,10 +109,12 @@ Update finished.
   Dashboard: https://${DOMAIN}
   Health:    https://${DOMAIN}/api/health
 
-Expected health values: "version":"1.4.0" and "phase":5.
+Expected health values: "version":"1.5.0" and "phase":6.
 
 AI drafts need AI_API_KEY and AI_MODEL in ${APP_DIR}/.env.
 Manual Blogger publishing needs PUBLISHING_ENABLED=true in ${APP_DIR}/.env.
+Manual social sharing needs SOCIAL_SHARE_ENABLED=true and channel keys in
+${APP_DIR}/.env (Telegram, X or Facebook Page).
 Add them there, then run this update script again (or restart the app).
 The cron worker needs no change.
 EOF

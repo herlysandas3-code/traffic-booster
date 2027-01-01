@@ -21,6 +21,9 @@ const {
 const {
   publishArticle
 } = require("../services/blogger/publish.service");
+const {
+  sharePostToChannel
+} = require("../services/social/social.service");
 
 async function writeJobLog(job, agentName, message, context = {}) {
   await pool.query(
@@ -34,10 +37,12 @@ async function writeJobLog(job, agentName, message, context = {}) {
 /**
  * Handlers: test jobs, Google report and query syncs, the existing Blogger
  * content import, keyword analysis, competitor public post fetches, Phase 4
- * AI draft generation and Phase 5 manual Blogger publishing. AI drafts are
- * saved as local draft rows only. The only handler that changes Blogger is
- * "blogger.publish", and it runs only after a human approves a draft and
- * clicks Publish. AUTO_PUBLISH stays disabled.
+ * AI draft generation, Phase 5 manual Blogger publishing and Phase 6 manual
+ * social sharing. AI drafts are saved as local draft rows only. The only
+ * handler that changes Blogger is "blogger.publish", and it runs only after
+ * a human approves a draft and clicks Publish. The only handler that posts to
+ * a social channel is "social.share", and it runs only after a human clicks
+ * Share on one live post. AUTO_PUBLISH stays disabled.
  */
 const handlers = {
   "system.noop": async (job) => {
@@ -151,6 +156,24 @@ const handlers = {
     );
     return {
       message: "Draft published to Blogger.",
+      ...result
+    };
+  },
+
+  "social.share": async (job) => {
+    const result = await sharePostToChannel({
+      siteId: job.payload.siteId,
+      shareId: job.payload.shareId,
+      jobId: job.id
+    });
+    await writeJobLog(
+      job,
+      "social",
+      `Post "${result.postTitle}" shared to ${result.channelLabel} after a manual click.`,
+      result
+    );
+    return {
+      message: `Post shared to ${result.channelLabel}.`,
       ...result
     };
   }

@@ -1,4 +1,4 @@
-# Installation on cPanel (Phase 1 to Phase 5)
+# Installation on cPanel (Phase 1 to Phase 6)
 
 This guide targets Node.js 22, MySQL and cPanel Cron Jobs. Commands use these
 placeholders:
@@ -499,6 +499,85 @@ Mark each item only after checking it on the real server.
 - [ ] Other Blogger posts and the theme are unchanged.
 - [ ] Automatic publishing still shows `Off`.
 
+## 20. Phase 6 upgrade (existing Phase 5 install)
+
+In cPanel Terminal, activate the app's Node.js environment and update:
+
+```bash
+source /home/CPANEL_USER/nodevenv/traffic-booster/22/bin/activate
+cd /home/CPANEL_USER/traffic-booster
+git pull --ff-only
+npm --prefix apps/dashboard install
+npm run build:dashboard
+npm run db:migrate
+cloudlinux-selector restart --json --interpreter nodejs --app-root traffic-booster
+```
+
+Phase 6 adds manual social distribution. No new npm package, Google API,
+scope, redirect URI or cron command is needed. The migration
+`006_social_distribution.sql` adds the `social_shares` table.
+
+Add these values to `.env` in the app folder (never commit `.env`):
+
+```bash
+SOCIAL_SHARE_ENABLED=false
+SOCIAL_DAILY_LIMIT=3
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_CHAT_ID=
+X_API_KEY=
+X_API_SECRET=
+X_ACCESS_TOKEN=
+X_ACCESS_SECRET=
+FACEBOOK_PAGE_ID=
+FACEBOOK_PAGE_ACCESS_TOKEN=
+```
+
+- Leave a channel's keys empty to keep it unconfigured. Fill only the channel
+  you control.
+- `TELEGRAM_CHAT_ID` is the channel username (for example `@yourchannel`) or
+  numeric chat ID. The bot must be an admin of the channel.
+- X needs the API key, API secret, access token and access secret of the X
+  account (user context, write permission).
+- Facebook needs a Page ID and a Page access token with posting permission.
+- `SOCIAL_SHARE_ENABLED=false` keeps sharing off. Set it to `true` to allow
+  the manual Share buttons. Automatic sharing is never available.
+- `SOCIAL_DAILY_LIMIT` caps sent shares per channel per UTC day. `0` disables
+  sharing.
+
+Restart the app after you change `.env`. Then open **Social distribution**,
+use **Test connection** (read-only, creates no post), pick one live post and
+click **Share**. The cron worker sends one message with the post title and link
+within five minutes.
+
+Back up the database before the migration.
+
+## 21. Phase 6 acceptance checks
+
+Mark each item only after checking it on the real server.
+
+- [ ] `npm run db:migrate` applied `006_social_distribution.sql`.
+- [ ] `/api/health` reports `version: 1.5.0`, `phase: 6` and
+  `social.mode: "manual"`, `social.autoShare: false`.
+- [ ] With `SOCIAL_SHARE_ENABLED=false`, the **Social distribution** panel says
+  sharing is off and no Share button appears.
+- [ ] Each channel row shows Configured or Not configured. A missing channel
+  cannot be used.
+- [ ] **Test connection** on a configured channel succeeds and creates no post.
+- [ ] Click **Share** on one live post for one channel and confirm. After the
+  cron worker runs, the `social.share` job is `Completed` and the post appears
+  on the channel.
+- [ ] The share row shows `Sent`, its time, and a **View post** link when the
+  channel returns a URL.
+- [ ] The same post shows **Shared** for that channel and cannot be shared
+  again (`ALREADY_SHARED` by direct API call).
+- [ ] When the channel reaches `SOCIAL_DAILY_LIMIT`, a new share is refused.
+- [ ] A failed channel key marks the share `Failed` and shows the error. No
+  other post or issue is affected.
+- [ ] Nothing is shared automatically. New posts stay unshared until a human
+  clicks Share.
+- [ ] Automatic publishing still shows `Off`.
+- [ ] Existing Blogger posts and theme are unchanged.
+
 ## Troubleshooting
 
 | Symptom | Check |
@@ -527,3 +606,6 @@ Mark each item only after checking it on the real server.
 | Publish says the draft failed checks | Not all editorial checks passed. | Fix the draft and generate again, or click Publish and write a short override reason (10+ characters) in the prompt. |
 | `blogger.publish` job fails | The Blogger token expired or was revoked, Blogger API is disabled, or the blog ID does not match. | Read the job error in **Job queue**. Reconnect Blogger in **Blogger connection**, check the post count in Blogger, then publish again only if no post was created. |
 | Publish says the blog does not match | The connected Blogger blog ID differs from the registered website. | Reconnect Blogger with the Google account that owns the registered blog. |
+| Share buttons are missing or sharing is disabled | `SOCIAL_SHARE_ENABLED` is not `true` in `.env`, or the app was not restarted. | Set `SOCIAL_SHARE_ENABLED=true` in `/home/CPANEL_USER/traffic-booster/.env`, then restart the Node app. |
+| A channel says Not configured | Its keys are empty or wrong in `.env`, or the app was not restarted. | Fill the channel keys shown on the channel row, then restart the Node app. |
+| `social.share` job fails | The channel key is wrong or revoked, the bot is not a channel admin, the Facebook Page token is missing permission, or the daily limit was reached. | Read the job error in **Job queue** and the error on the share row. Fix the key or limit, then click **Retry**. Check the channel before retrying to avoid a duplicate post. |

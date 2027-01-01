@@ -49,7 +49,20 @@ const schema = z.object({
     .default("https://ark.ap-southeast.bytepluses.com/api/v3"),
   AI_MODEL: z.string().optional().default(""),
   AI_INPUT_PRICE_PER_MTOK: z.coerce.number().min(0).default(0.5),
-  AI_OUTPUT_PRICE_PER_MTOK: z.coerce.number().min(0).default(2.5)
+  AI_OUTPUT_PRICE_PER_MTOK: z.coerce.number().min(0).default(2.5),
+
+  // Phase 6: manual social distribution. Sharing is manual only and limited
+  // per channel per UTC day. Empty keys mean the channel is not configured.
+  SOCIAL_SHARE_ENABLED: z.enum(["true", "false"]).default("false"),
+  SOCIAL_DAILY_LIMIT: z.coerce.number().int().min(0).max(20).default(3),
+  TELEGRAM_BOT_TOKEN: z.string().optional().default(""),
+  TELEGRAM_CHAT_ID: z.string().optional().default(""),
+  X_API_KEY: z.string().optional().default(""),
+  X_API_SECRET: z.string().optional().default(""),
+  X_ACCESS_TOKEN: z.string().optional().default(""),
+  X_ACCESS_SECRET: z.string().optional().default(""),
+  FACEBOOK_PAGE_ID: z.string().optional().default(""),
+  FACEBOOK_PAGE_ACCESS_TOKEN: z.string().optional().default("")
 });
 
 const parsed = schema.safeParse(process.env);
@@ -118,5 +131,16 @@ module.exports = {
   AI_API_BASE_URL: raw.AI_API_BASE_URL.replace(/\/+$/, ""),
   AI_MODEL: raw.AI_MODEL.trim(),
   AI_INPUT_PRICE_PER_MTOK: raw.AI_INPUT_PRICE_PER_MTOK,
-  AI_OUTPUT_PRICE_PER_MTOK: raw.AI_OUTPUT_PRICE_PER_MTOK
+  AI_OUTPUT_PRICE_PER_MTOK: raw.AI_OUTPUT_PRICE_PER_MTOK,
+
+  SOCIAL_SHARE_ENABLED: raw.SOCIAL_SHARE_ENABLED === "true",
+  SOCIAL_DAILY_LIMIT: raw.SOCIAL_DAILY_LIMIT,
+  TELEGRAM_BOT_TOKEN: raw.TELEGRAM_BOT_TOKEN.trim(),
+  TELEGRAM_CHAT_ID: raw.TELEGRAM_CHAT_ID.trim(),
+  X_API_KEY: raw.X_API_KEY.trim(),
+  X_API_SECRET: raw.X_API_SECRET.trim(),
+  X_ACCESS_TOKEN: raw.X_ACCESS_TOKEN.trim(),
+  X_ACCESS_SECRET: raw.X_ACCESS_SECRET.trim(),
+  FACEBOOK_PAGE_ID: raw.FACEBOOK_PAGE_ID.trim(),
+  FACEBOOK_PAGE_ACCESS_TOKEN: raw.FACEBOOK_PAGE_ACCESS_TOKEN.trim()
 };

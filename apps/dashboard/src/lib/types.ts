@@ -90,6 +90,8 @@ export type Overview = {
     completedJobs: number;
     failedJobs: number;
     importedPosts: number;
+    socialSharesSent?: number;
+    socialSharesQueued?: number;
   };
   content: {
     importedPosts: number;
@@ -101,6 +103,10 @@ export type Overview = {
     autoPublish: boolean;
     publishingEnabled: boolean;
     publishingMode: string;
+    socialShareEnabled?: boolean;
+    socialShareMode?: string;
+    autoShare?: boolean;
+    socialDailyLimit?: number;
     paidTraffic: boolean;
     targetCountries: string[];
     dailyAiBudgetUsd: number;
@@ -310,6 +316,63 @@ export type ContentReport = {
     todayCostUsd: number;
   };
   drafts: AiDraft[];
+};
+
+export type SocialChannel = {
+  key: string;
+  label: string;
+  configured: boolean;
+  account: string | null;
+  requiredKeys: string[];
+  dailyCount: number;
+  dailyLimit: number;
+};
+
+export type SocialShare = {
+  id: number;
+  bloggerPostId: string;
+  postTitle: string;
+  postUrl: string;
+  channel: string;
+  message: string;
+  note: string;
+  status: string;
+  externalPostId: string | null;
+  externalUrl: string | null;
+  errorMessage: string | null;
+  attempts: number;
+  requestedAt: string;
+  sharedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type SocialPost = {
+  id: number;
+  bloggerPostId: string;
+  title: string;
+  url: string;
+  publishedAt: string | null;
+  shares: Record<string, string>;
+};
+
+export type SocialReport = {
+  site: { id: number; name: string; websiteUrl: string } | null;
+  settings: {
+    enabled: boolean;
+    mode: string;
+    autoShare: boolean;
+    dailyLimit: number;
+  };
+  channels: SocialChannel[];
+  posts: SocialPost[];
+  shares: SocialShare[];
+  usage: {
+    totalShares: number;
+    sentShares: number;
+    failedShares: number;
+    todayShares: number;
+  };
 };
 
 export type ResearchReport = {

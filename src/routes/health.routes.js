@@ -8,12 +8,18 @@ router.get("/", async (req, res) => {
   const base = {
     success: true,
     application: "Traffic Booster",
-    version: "1.4.0",
-    phase: 5,
+    version: "1.5.0",
+    phase: 6,
     autoPublish: false,
     publishing: {
       enabled: env.PUBLISHING_ENABLED,
       mode: "manual"
+    },
+    social: {
+      enabled: env.SOCIAL_SHARE_ENABLED,
+      mode: "manual",
+      autoShare: false,
+      dailyLimit: env.SOCIAL_DAILY_LIMIT
     },
     timestamp: new Date().toISOString()
   };

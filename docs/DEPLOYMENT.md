@@ -118,12 +118,18 @@ Expected health response:
 {
   "success": true,
   "application": "Traffic Booster",
-  "version": "1.4.0",
-  "phase": 5,
+  "version": "1.5.0",
+  "phase": 6,
   "autoPublish": false,
   "publishing": {
     "enabled": false,
     "mode": "manual"
+  },
+  "social": {
+    "enabled": false,
+    "mode": "manual",
+    "autoShare": false,
+    "dailyLimit": 3
   },
   "status": "operational",
   "database": "connected"
@@ -145,9 +151,25 @@ If an update breaks the site:
    `npm run build:dashboard`.
 5. Restart the application and verify `/api/health`.
 
-Database rollback is manual. Migrations 001, 002, 003, 004 and 005 are additive
-(new tables and columns), so a code rollback normally keeps working with the
-same database. Back up the database before future schema changes.
+Database rollback is manual. Migrations 001, 002, 003, 004, 005 and 006 are
+additive (new tables and columns), so a code rollback normally keeps working
+with the same database. Back up the database before future schema changes.
+
+## Phase 6 go-live boundary
+
+Phase 6 adds social distribution with these limits:
+
+- Sharing is manual only. The only way a post reaches a social channel is a
+  human click on **Share** for one live post and one channel.
+- Sharing is off until `SOCIAL_SHARE_ENABLED=true` is set in `.env`.
+- One post is shared at most once per channel. Each share uses one job attempt.
+- `SOCIAL_DAILY_LIMIT` caps sent shares per channel per UTC day.
+- The message is the post title and link from the live Blogger post. AI does
+  not write social posts.
+- Social credentials stay in `.env` on the server. Channel tests are
+  read-only.
+- Automatic sharing does not exist. No fake visits, traffic exchanges or paid
+  promotion are used.
 
 ## Phase 5 go-live boundary
 
@@ -207,3 +229,11 @@ Phase 5 adds migration `005_blogger_publishing.sql`. No new npm package, Google
 API, scope, redirect URI or cron command is needed. The cron worker also queues
 one Google sync per connected provider each day, and one keyword analysis per
 day when Search Console is connected.
+
+## Phase 6 update quick reference
+
+Phase 6 adds migration `006_social_distribution.sql` and the `social_shares`
+table. No new npm package, Google API, scope, redirect URI or cron command is
+needed. The update script adds the social keys with safe empty defaults.
+`SOCIAL_SHARE_ENABLED` and the channel keys stay off and empty until you set
+them in `.env` and restart the app.

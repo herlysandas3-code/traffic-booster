@@ -112,7 +112,9 @@ router.get(
          (SELECT COUNT(*) FROM automation_jobs WHERE status = 'running') AS running_jobs,
          (SELECT COUNT(*) FROM automation_jobs WHERE status = 'completed') AS completed_jobs,
          (SELECT COUNT(*) FROM automation_jobs WHERE status = 'failed') AS failed_jobs,
-         (SELECT COUNT(*) FROM blogger_posts) AS imported_posts`
+         (SELECT COUNT(*) FROM blogger_posts) AS imported_posts,
+         (SELECT COUNT(*) FROM social_shares WHERE status = 'sent') AS social_shares_sent,
+         (SELECT COUNT(*) FROM social_shares WHERE status = 'queued') AS social_shares_queued`
     );
 
     let recentPosts = [];
@@ -139,8 +141,8 @@ router.get(
     return sendSuccess(res, {
       application: {
         name: "Traffic Booster",
-        version: "1.4.0",
-        phase: 5
+        version: "1.5.0",
+        phase: 6
       },
       site,
       integration: bloggerIntegration,
@@ -152,7 +154,9 @@ router.get(
         runningJobs: Number(counts.running_jobs || 0),
         completedJobs: Number(counts.completed_jobs || 0),
         failedJobs: Number(counts.failed_jobs || 0),
-        importedPosts: Number(counts.imported_posts || 0)
+        importedPosts: Number(counts.imported_posts || 0),
+        socialSharesSent: Number(counts.social_shares_sent || 0),
+        socialSharesQueued: Number(counts.social_shares_queued || 0)
       },
       content: {
         importedPosts: Number(counts.imported_posts || 0),
@@ -172,6 +176,10 @@ router.get(
         autoPublish: false,
         publishingEnabled: env.PUBLISHING_ENABLED,
         publishingMode: "manual",
+        socialShareEnabled: env.SOCIAL_SHARE_ENABLED,
+        socialShareMode: "manual",
+        autoShare: false,
+        socialDailyLimit: env.SOCIAL_DAILY_LIMIT,
         paidTraffic: false,
         targetCountries: TARGET_COUNTRIES,
         dailyAiBudgetUsd: env.DAILY_AI_BUDGET_USD,
