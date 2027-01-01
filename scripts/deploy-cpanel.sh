@@ -169,6 +169,7 @@ GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI=https://${DOMAIN}/api/integrations/blogger/callback
 TOKEN_ENCRYPTION_KEY=${TOKEN_ENCRYPTION_KEY}
 AUTO_PUBLISH=false
+PUBLISHING_ENABLED=false
 DAILY_AI_BUDGET_USD=1
 AI_API_KEY=
 AI_API_BASE_URL=https://ark.ap-southeast.bytepluses.com/api/v3

@@ -1,7 +1,9 @@
 # Google OAuth setup (Blogger, Search Console and GA4)
 
 Phase 1 connects to Blogger with OAuth 2.0 and verifies read-only access. It
-does not create a draft, update a post or publish anything.
+does not create a draft, update a post or publish anything. Phase 5 uses the
+same Blogger connection for manual publishing: one post is created only after
+you approve a draft and click Publish.
 
 Phase 2 uses the same Google Cloud project and OAuth client for read-only
 Search Console and Google Analytics 4 access. Section 10 covers those two
@@ -154,16 +156,22 @@ bytes encoded as base64 or hex. Keep a secure backup:
 
 ## 9. Verify no website changes
 
-Traffic Booster calls only these Blogger API methods:
+Traffic Booster calls these Blogger API methods:
 
 - `blogger.blogs.listByUser` during the callback.
 - `blogger.blogs.get` during **Test connection**.
 - `blogger.posts.list` during **Import existing posts** (Phase 2, read-only:
 bodies and images are not fetched).
+- `blogger.posts.insert` during a **Phase 5 manual publish** only, after you
+approve a draft and click Publish.
 
-It never calls `posts.insert`, `posts.update`, `posts.publish` or
-`posts.delete`. After connecting, open the Blogger dashboard and confirm your
-post count, drafts and theme are unchanged.
+It never calls `posts.update`, `posts.patch`, `posts.publish` or
+`posts.delete`. After connecting (and before you publish any draft), open the
+Blogger dashboard and confirm your post count, drafts and theme are unchanged.
+
+Phase 5 needs no new Google Cloud scope or redirect URI. The existing
+`blogger` scope already allows the single manual insert call. Reconnect Blogger
+only if you connected before and the connection is broken.
 
 ## 10. Phase 2: Search Console and Google Analytics 4
 

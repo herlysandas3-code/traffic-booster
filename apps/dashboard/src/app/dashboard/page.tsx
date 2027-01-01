@@ -180,7 +180,7 @@ function opportunityStatusClass(status: string): string {
 }
 
 function draftStatusClass(status: string): string {
-  if (status === "approved") {
+  if (status === "approved" || status === "published") {
     return "job-status-completed";
   }
   if (status === "rejected") {
@@ -803,6 +803,86 @@ export default function DashboardPage() {
     }
   }
 
+  async function handlePublishDraft(draft: AiDraft) {
+    const publishing = content ? content.publishing : null;
+    if (!publishing || !publishing.enabled) {
+      setNotice({
+        tone: "error",
+        text: "Publishing is disabled. Set PUBLISHING_ENABLED=true in the server .env file, then restart the app."
+      });
+      return;
+    }
+    if (!draft.bloggerPostId && publishing.bloggerConnected === false) {
+      setNotice({
+        tone: "error",
+        text: "Connect Blogger in read-only mode first. Publishing needs the connected blog."
+      });
+      return;
+    }
+
+    let overrideChecks = false;
+    let overrideReason = "";
+    const minReason = publishing.minOverrideReasonLength || 10;
+    if (!draft.checks.passed) {
+      const failed = draft.checks.total - draft.checks.passedCount;
+      const reason = window.prompt(
+        `This draft failed ${failed} of ${draft.checks.total} editorial checks. Type a short reason (${minReason}+ characters) to publish anyway, or Cancel.`
+      );
+      if (reason === null) {
+        return;
+      }
+      overrideReason = reason.trim();
+      if (overrideReason.length < minReason) {
+        setNotice({
+          tone: "error",
+          text: `Write a short reason (at least ${minReason} characters) to override the failed checks.`
+        });
+        return;
+      }
+      overrideChecks = true;
+    } else {
+      const ok = window.confirm(
+        `Publish "${draft.title}" to Blogger now? It becomes live on your blog.`
+      );
+      if (!ok) {
+        return;
+      }
+    }
+
+    setBusy(`publish-${draft.id}`);
+    setNotice(null);
+    try {
+      const result = await api<{ message?: string }>(
+        `/api/content/drafts/${draft.id}/publish`,
+        {
+          method: "POST",
+          body: JSON.stringify({ overrideChecks, overrideReason })
+        }
+      );
+      setNotice({
+        tone: "info",
+        text: result.message || "Publish queued."
+      });
+      await loadContent();
+      if (openDraft && openDraft.id === draft.id) {
+        const refreshed = await api<{ draft: AiDraft }>(
+          `/api/content/drafts/${draft.id}`
+        );
+        setOpenDraft(refreshed.draft);
+      }
+    } catch (caught) {
+      setNotice({
+        tone: "error",
+        text:
+          caught instanceof ApiError
+            ? caught.message
+            : "The publish request could not be queued."
+      });
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function handleLogout() {
     try {
       await api("/api/auth/logout", { method: "POST" });
@@ -917,10 +997,10 @@ export default function DashboardPage() {
         <div className="sidebar-foot">
           <div className="phase-box">
             <span>Current phase</span>
-            <strong>Phase 4 &middot; AI content production</strong>
+            <strong>Phase 5 &middot; Manual Blogger publishing</strong>
             <p>
-              Keyword opportunities become original article drafts with
-              editorial checks and a daily AI budget. Nothing is published.
+              Checked drafts go to Blogger only after you approve them and
+              click Publish. Nothing is published automatically.
             </p>
           </div>
 
@@ -1812,8 +1892,10 @@ export default function DashboardPage() {
             Click <strong>Draft</strong> on a keyword opportunity to queue one
             original article draft. The cron worker writes it with the
             configured AI provider, runs editorial, duplicate and rights
-            checks, and saves it here as a local draft. Nothing is sent to
-            Blogger. Every call is limited by the daily AI budget.
+            checks, and saves it here as a local draft. Every call is limited
+            by the daily AI budget. Phase 5 publishing is manual only: approve
+            a draft, then click <strong>Publish</strong>. Nothing is published
+            automatically.
           </p>
 
           {!content ? (
@@ -1824,6 +1906,10 @@ export default function DashboardPage() {
                 <div>
                   <dt>Drafts</dt>
                   <dd>{formatNumber(content.usage.totalDrafts)}</dd>
+                </div>
+                <div>
+                  <dt>Published</dt>
+                  <dd>{formatNumber(content.usage.publishedDrafts)}</dd>
                 </div>
                 <div>
                   <dt>Daily budget</dt>
@@ -1866,6 +1952,32 @@ export default function DashboardPage() {
                   ${content.budget.estimatedDraftCostUsd.toFixed(4)}. Today:{" "}
                   {formatNumber(content.usage.todayRequests)} call(s), $
                   {content.budget.spentTodayUsd.toFixed(4)} used.
+                </p>
+              )}
+
+              {!content.publishing.enabled ? (
+                <div className="setup-callout">
+                  <strong>Publishing to Blogger is off</strong>
+                  <p>
+                    Drafts stay local. To enable manual publishing, add{" "}
+                    <code>PUBLISHING_ENABLED=true</code> to the server{" "}
+                    <code>.env</code>, then restart the app. Automatic
+                    publishing is never available.
+                  </p>
+                </div>
+              ) : !content.publishing.bloggerConnected ? (
+                <div className="setup-callout">
+                  <strong>Blogger is not connected</strong>
+                  <p>
+                    Connect Blogger in the Blogger connection section before
+                    you publish a draft.
+                  </p>
+                </div>
+              ) : (
+                <p className="panel-note">
+                  Manual publishing is on. A draft goes to Blogger only after
+                  you approve it and click Publish. Automatic publishing stays
+                  off.
                 </p>
               )}
 
@@ -1914,6 +2026,31 @@ export default function DashboardPage() {
                             >
                               {formatJobStatus(draft.status)}
                             </span>
+                            {draft.publishStatus === "queued" ? (
+                              <span className="opportunity-reasons">
+                                Publish queued
+                              </span>
+                            ) : null}
+                            {draft.publishStatus === "failed" &&
+                            draft.publishError ? (
+                              <span
+                                className="job-error"
+                                title={draft.publishError}
+                              >
+                                {draft.publishError}
+                              </span>
+                            ) : null}
+                            {draft.bloggerUrl ? (
+                              <span className="opportunity-reasons">
+                                <a
+                                  href={draft.bloggerUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                >
+                                  View live post
+                                </a>
+                              </span>
+                            ) : null}
                           </td>
                           <td>{formatNumber(draft.wordCount)}</td>
                           <td>
@@ -1946,7 +2083,8 @@ export default function DashboardPage() {
                                   ? "Opening..."
                                   : "Open"}
                               </button>
-                              {draft.status !== "approved" ? (
+                              {!draft.bloggerPostId &&
+                              draft.status !== "approved" ? (
                                 <button
                                   className="mini-button"
                                   type="button"
@@ -1959,7 +2097,8 @@ export default function DashboardPage() {
                                   Approve
                                 </button>
                               ) : null}
-                              {draft.status !== "rejected" ? (
+                              {!draft.bloggerPostId &&
+                              draft.status !== "rejected" ? (
                                 <button
                                   className="mini-button"
                                   type="button"
@@ -1971,14 +2110,35 @@ export default function DashboardPage() {
                                   Reject
                                 </button>
                               ) : null}
-                              <button
-                                className="mini-button"
-                                type="button"
-                                onClick={() => handleDeleteDraft(draft.id)}
-                                disabled={busy === `draftrow-${draft.id}`}
-                              >
-                                Delete
-                              </button>
+                              {draft.status === "approved" &&
+                              !draft.bloggerPostId &&
+                              draft.publishStatus !== "queued" &&
+                              content.publishing.enabled ? (
+                                <button
+                                  className="mini-button"
+                                  type="button"
+                                  onClick={() => handlePublishDraft(draft)}
+                                  disabled={busy === `publish-${draft.id}`}
+                                  title="Send this approved draft to Blogger"
+                                >
+                                  {busy === `publish-${draft.id}`
+                                    ? "Queuing..."
+                                    : draft.publishStatus === "failed"
+                                      ? "Publish again"
+                                      : "Publish"}
+                                </button>
+                              ) : null}
+                              {!draft.bloggerPostId &&
+                              draft.publishStatus !== "queued" ? (
+                                <button
+                                  className="mini-button"
+                                  type="button"
+                                  onClick={() => handleDeleteDraft(draft.id)}
+                                  disabled={busy === `draftrow-${draft.id}`}
+                                >
+                                  Delete
+                                </button>
+                              ) : null}
                             </span>
                           </td>
                         </tr>
@@ -2011,6 +2171,34 @@ export default function DashboardPage() {
                       Close
                     </button>
                   </div>
+                  {openDraft.bloggerUrl ? (
+                    <p className="panel-note">
+                      Published to Blogger:{" "}
+                      <a
+                        href={openDraft.bloggerUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {openDraft.bloggerUrl}
+                      </a>
+                      {openDraft.publishedAt
+                        ? ` on ${formatDate(openDraft.publishedAt)}`
+                        : ""}
+                      {openDraft.checksOverride
+                        ? " · published with a check override"
+                        : ""}
+                    </p>
+                  ) : openDraft.publishStatus === "queued" ? (
+                    <p className="panel-note">
+                      Publish queued. The cron worker sends this draft to
+                      Blogger within five minutes.
+                    </p>
+                  ) : openDraft.publishStatus === "failed" &&
+                    openDraft.publishError ? (
+                    <p className="panel-note">
+                      Last publish attempt failed: {openDraft.publishError}
+                    </p>
+                  ) : null}
                   <p className="draft-meta">
                     <strong>Meta description:</strong>{" "}
                     {openDraft.metaDescription || "—"}
@@ -2031,7 +2219,9 @@ export default function DashboardPage() {
                   <p className="panel-note">
                     {openDraft.checks.rightsNote ||
                       "A human must confirm accuracy and rights before approval."}{" "}
-                    Preview only; nothing is published.
+                    {openDraft.bloggerUrl
+                      ? "This draft is live on Blogger. The text below is the local copy."
+                      : "Nothing is sent to Blogger until you approve this draft and click Publish."}
                   </p>
                   <div
                     className="draft-body"
@@ -2043,9 +2233,10 @@ export default function DashboardPage() {
               ) : null}
 
               <p className="panel-note">
-                Approve means you checked accuracy and rights yourself. It is a
-                local review state only. Publishing to Blogger is not part of
-                Phase 4.
+                Approve means you checked accuracy and rights yourself. Publish
+                sends the approved draft to Blogger once, after you confirm.
+                Drafts that failed a check need a written override reason.
+                Automatic publishing is never available.
               </p>
             </>
           )}
@@ -2487,7 +2678,7 @@ export default function DashboardPage() {
                   <div className="connection-box connection-box-good">
                     <div className="connection-top">
                       <div>
-                        <span className="connection-kicker">Read-only check passed</span>
+                        <span className="connection-kicker">Blogger connection verified</span>
                         <h3>Google account linked to this blog</h3>
                       </div>
                       <span className="check-seal" aria-hidden="true">
@@ -2505,7 +2696,7 @@ export default function DashboardPage() {
                       </div>
                       <div>
                         <dt>Access</dt>
-                        <dd>Read-only</dd>
+                        <dd>Read-only sync, manual publish</dd>
                       </div>
                     </dl>
                     {integration.lastError ? (
@@ -2539,7 +2730,8 @@ export default function DashboardPage() {
                     <p className="panel-copy">
                       Google will ask for Blogger access. Traffic Booster reads
                       your blog list, finds the matching blog and stores the
-                      token encrypted. It does not create, edit or publish posts.
+                      token encrypted. Sync stays read-only. A new post appears
+                      only after you approve a draft and click Publish.
                     </p>
 
                     {data.googleOAuthConfigured ? (
@@ -2565,8 +2757,9 @@ export default function DashboardPage() {
                 )}
 
                 <p className="panel-note">
-                  Your existing Blogger posts and theme stay untouched. Blogger
-                  publishing is added in a later phase, behind quality checks.
+                  Your existing Blogger posts and theme stay untouched. In
+                  Phase 5 an approved draft goes live only after you click
+                  Publish. Automatic publishing stays off.
                 </p>
               </>
             )}
@@ -2589,11 +2782,27 @@ export default function DashboardPage() {
                 <div>
                   <strong>Automatic publishing</strong>
                   <span>
-                    AI drafts stay in Traffic Booster. Publishing to Blogger is
-                    not active in Phase 4.
+                    A draft goes to Blogger only after you approve it and click
+                    Publish. Nothing is scheduled or published for you.
                   </span>
                 </div>
                 <span className="value-chip value-chip-off">Off</span>
+              </li>
+              <li>
+                <div>
+                  <strong>Manual Blogger publishing</strong>
+                  <span>
+                    Approved drafts with a rights confirmation can be published
+                    once. Failed checks need a written override reason.
+                  </span>
+                </div>
+                <span
+                  className={`value-chip ${
+                    data.settings.publishingEnabled ? "" : "value-chip-off"
+                  }`}
+                >
+                  {data.settings.publishingEnabled ? "Manual only" : "Disabled"}
+                </span>
               </li>
               <li>
                 <div>
@@ -2632,9 +2841,9 @@ export default function DashboardPage() {
                 <div>
                   <strong>AI agents</strong>
                   <span>
-                    AI writes local drafts only, after you click Draft on one
-                    opportunity. Publishing and distribution arrive in later
-                    phases.
+                    AI writes drafts only, after you click Draft on one
+                    opportunity. It never approves or publishes a draft.
+                    Social distribution arrives in a later phase.
                   </span>
                 </div>
                 <span className="value-chip">Drafts only</span>
@@ -2642,12 +2851,11 @@ export default function DashboardPage() {
             </ul>
 
             <div className="guardrail-note">
-              <strong>Phase 4 goal</strong>
+              <strong>Phase 5 goal</strong>
               <p>
-                Turn keyword opportunities into original, checked article
-                drafts inside the daily AI budget. A human reviews every draft.
-                Nothing is published automatically, and no paid traffic is
-                used.
+                Move checked drafts to Blogger with one manual action. A human
+                approves every draft and confirms publishing. Nothing is
+                published automatically, and no paid traffic is used.
               </p>
             </div>
           </section>
@@ -2682,11 +2890,12 @@ export default function DashboardPage() {
           <p className="panel-copy">
             The queue holds safe <code>system.noop</code> tests, Google report
             and query syncs, the existing post import, keyword research
-            analysis, competitor public post fetches and AI draft generation.
-            AI drafts are saved locally only. No job creates, edits or publishes
-            Blogger content. The cPanel cron worker processes jobs within five
-            minutes and also queues a daily refresh and analysis for connected
-            Google providers.
+            analysis, competitor public post fetches, AI draft generation and
+            manual Blogger publishing. AI drafts are saved locally only. The
+            only job that changes Blogger is <code>blogger.publish</code>, and
+            it runs after you approve a draft and click Publish. The cPanel cron
+            worker processes jobs within five minutes and also queues a daily
+            refresh and analysis for connected Google providers.
           </p>
 
           <div className="table-wrap">

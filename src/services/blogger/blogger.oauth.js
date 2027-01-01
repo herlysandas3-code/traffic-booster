@@ -71,10 +71,44 @@ async function getBlog(tokens, blogId) {
   return response.data || {};
 }
 
+/**
+ * Phase 5: inserts one live Blogger post. Called only by the manual publish
+ * job after a human approved the draft and clicked Publish. onTokens receives
+ * a refreshed token set when Google rotates the access token.
+ */
+async function insertPost({
+  tokens,
+  blogId,
+  title,
+  content,
+  labels = [],
+  onTokens
+}) {
+  const client = createOAuthClient();
+  client.setCredentials(tokens);
+  if (typeof onTokens === "function") {
+    client.on("tokens", (refreshed) => {
+      onTokens({ ...tokens, ...refreshed });
+    });
+  }
+  const blogger = google.blogger({ version: "v3", auth: client });
+  const response = await blogger.posts.insert({
+    blogId,
+    isDraft: false,
+    requestBody: {
+      title,
+      content,
+      labels: Array.isArray(labels) ? labels : []
+    }
+  });
+  return response.data || {};
+}
+
 module.exports = {
   isConfigured,
   buildAuthUrl,
   exchangeCode,
   listBlogs,
-  getBlog
+  getBlog,
+  insertPost
 };

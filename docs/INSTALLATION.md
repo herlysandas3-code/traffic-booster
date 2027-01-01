@@ -1,4 +1,4 @@
-# Installation on cPanel (Phase 1 to Phase 4)
+# Installation on cPanel (Phase 1 to Phase 5)
 
 This guide targets Node.js 22, MySQL and cPanel Cron Jobs. Commands use these
 placeholders:
@@ -431,6 +431,74 @@ Mark each item only after checking it on the real server.
 - [ ] Existing Blogger posts and theme are unchanged.
 - [ ] Automatic publishing still shows `Off`.
 
+## 18. Phase 5 upgrade (existing Phase 4 install)
+
+In cPanel Terminal, activate the app's Node.js environment and update:
+
+```bash
+source /home/CPANEL_USER/nodevenv/traffic-booster/22/bin/activate
+cd /home/CPANEL_USER/traffic-booster
+git pull --ff-only
+npm --prefix apps/dashboard install
+npm run build:dashboard
+npm run db:migrate
+cloudlinux-selector restart --json --interpreter nodejs --app-root traffic-booster
+```
+
+Phase 5 adds manual publishing to Blogger. No new npm package, Google API,
+scope, redirect URI or cron command is needed. The migration
+`005_blogger_publishing.sql` adds:
+
+- Publish state columns on `articles` (status, error, override flag, request
+  details, attempts) and a `labels` column for Blogger labels.
+- `publish_log` for one row per publish attempt.
+
+Add this value to `.env` in the app folder (never commit `.env`):
+
+```bash
+AUTO_PUBLISH=false
+PUBLISHING_ENABLED=true
+```
+
+- `PUBLISHING_ENABLED=false` keeps the Publish button off. The app still runs
+  and drafts stay local.
+- `PUBLISHING_ENABLED=true` turns on manual publishing only. Automatic
+  publishing is never available, and `AUTO_PUBLISH` stays `false`.
+- Publishing also needs a connected Blogger account that matches the
+  registered website, and an approved draft with the rights confirmation.
+
+Restart the app after you change `.env`. Then approve a draft in **AI drafts**
+and click **Publish**. The cron worker runs the `blogger.publish` job within
+five minutes and creates one live post on Blogger. A draft with failed checks
+needs a short written override reason first.
+
+Back up the database before the migration.
+
+## 19. Phase 5 acceptance checks
+
+Mark each item only after checking it on the real server.
+
+- [ ] `npm run db:migrate` applied `005_blogger_publishing.sql`.
+- [ ] `/api/health` reports `version: 1.4.0`, `phase: 5` and
+  `publishing.mode: "manual"`.
+- [ ] With `PUBLISHING_ENABLED=false`, the AI drafts panel shows **Publishing
+  to Blogger is off** and no Publish button appears.
+- [ ] With `PUBLISHING_ENABLED=true`, an approved draft shows **Publish**.
+- [ ] A draft that is not approved has no Publish button. A direct API call
+  returns `NOT_APPROVED`.
+- [ ] A draft with failed checks needs a written override reason (10+
+  characters) before publishing.
+- [ ] Click **Publish** on one good draft and confirm. After the cron worker
+  runs, the `blogger.publish` job is `Completed` and the post is live on
+  Blogger at the stored URL.
+- [ ] The draft shows **Published** with a **View live post** link. Its keyword
+  opportunity is marked `done`.
+- [ ] The new post appears in **Existing content** after refresh, and in
+  `publish_log`.
+- [ ] Clicking Publish again on the same draft is refused (`ALREADY_PUBLISHED`).
+- [ ] Other Blogger posts and the theme are unchanged.
+- [ ] Automatic publishing still shows `Off`.
+
 ## Troubleshooting
 
 | Symptom | Check |
@@ -455,3 +523,7 @@ Mark each item only after checking it on the real server.
 | Draft click says the daily AI budget is reached | Spent today plus one draft estimate is above `DAILY_AI_BUDGET_USD`. | Wait for the next UTC day or raise `DAILY_AI_BUDGET_USD` in `.env` and restart. |
 | A draft check fails | The automated rule found a weak point, for example under 600 words, a missing keyword in the title, or a repeated title. | Open the draft and read the check detail. Reject it and click Draft on the opportunity again, or edit the draft by hand. A human must always confirm accuracy and rights. |
 | Draft preview shows raw tags | The AI response did not use the allowed HTML tags. | Reject the draft. The preview shows the stored HTML text; no content is published. |
+| Publish button is missing or publishing is disabled | `PUBLISHING_ENABLED` is not `true` in `.env`, or the app was not restarted. | Set `PUBLISHING_ENABLED=true` in `/home/CPANEL_USER/traffic-booster/.env`, then restart the Node app. |
+| Publish says the draft failed checks | Not all editorial checks passed. | Fix the draft and generate again, or click Publish and write a short override reason (10+ characters) in the prompt. |
+| `blogger.publish` job fails | The Blogger token expired or was revoked, Blogger API is disabled, or the blog ID does not match. | Read the job error in **Job queue**. Reconnect Blogger in **Blogger connection**, check the post count in Blogger, then publish again only if no post was created. |
+| Publish says the blog does not match | The connected Blogger blog ID differs from the registered website. | Reconnect Blogger with the Google account that owns the registered blog. |

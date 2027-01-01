@@ -8,10 +8,14 @@ Phase 3 adds a keyword research engine: scored keyword opportunities, topic
 clusters, market gaps and competitor topic research. Phase 4 adds AI content
 production: original article drafts from keyword opportunities, with editorial
 checks, duplicate checks, a human rights review and a daily AI budget limit.
+Phase 5 adds manual publishing to Blogger: one approved draft, a human rights
+confirmation, a check override with a written reason when needed, and a click
+on Publish.
 
-**Traffic Booster never publishes, edits or deletes Blogger content yet.**
-Every Google call is read-only. AI drafts stay in the local database.
-Automatic publishing stays off.
+**Automatic publishing is off.** Publishing to Blogger is manual only. Google
+reports stay read-only. AI drafts stay in the local database until a human
+publishes them. Traffic Booster never edits or deletes an existing Blogger
+post.
 
 - Express 5 API with security headers, request logging and API rate limits.
 - MySQL schema and repeatable migration runner.
@@ -54,9 +58,18 @@ Automatic publishing stays off.
   and placeholder or AI wording. Quality score is 0-100.
 - Local draft workflow: draft, approved or rejected, plus a human rights
   confirmation. Deleting or approving a draft never touches Blogger.
+- Manual Blogger publishing: an approved draft goes live only after you click
+  **Publish** and confirm. One job attempt per draft, and a draft can be
+  published once.
+- Publishing guards: published only when `PUBLISHING_ENABLED=true`, Blogger is
+  connected to the registered blog, the draft is approved with rights
+  confirmed, and every editorial check passed or a written override reason was
+  given.
+- Publish history in `publish_log`, remote post ID and URL stored locally, and
+  new posts added to the local post inventory.
 
-Later phases add Blogger publishing, social distribution, Adsterra reporting
-and autonomous optimization.
+Later phases add social distribution, Adsterra reporting and autonomous
+optimization.
 
 ## Requirements
 
@@ -128,7 +141,7 @@ traffic-booster/
 │   ├── routes/                    health, auth, sites, integrations, google, analytics, research, content, jobs, overview
 │   ├── services/
 │   │   ├── ai/                    OpenAI-compatible client and draft service
-│   │   ├── blogger/               OAuth client and URL matching
+│   │   ├── blogger/               OAuth client, URL matching, manual publish service
 │   │   ├── google/                OAuth, Search Console and GA4 clients, sync service
 │   │   ├── research/              keyword rules, analysis service, competitor fetch
 │   │   ├── encryption.service.js  AES-256-GCM token encryption
@@ -178,21 +191,34 @@ traffic-booster/
 | `POST` | `/api/content/generate` | Yes | Queue an AI draft for one opportunity. |
 | `PATCH` | `/api/content/drafts/:id` | Yes | Set draft status: draft, approved or rejected. |
 | `DELETE` | `/api/content/drafts/:id` | Yes | Delete a local draft. |
+| `POST` | `/api/content/drafts/:id/publish` | Yes | Queue manual publishing of one approved draft to Blogger. |
 | `GET` | `/api/jobs` | Yes | Recent automation jobs. |
 | `POST` | `/api/jobs/test` | Yes | Queue a safe test job. |
 
-## Safety rules built into Phase 4
+## Safety rules built into Phase 5
 
-- No code path creates, edits, publishes or deletes a Blogger post.
-- Google scopes are read-only: `blogger`, `webmasters.readonly` and
-  `analytics.readonly`. Sync jobs only read reports and write local tables.
+- Automatic publishing is off. The only code path that creates a Blogger post
+  is the manual `blogger.publish` job, after a human approves a draft and
+  clicks Publish. No code path edits or deletes a Blogger post.
+- `PUBLISHING_ENABLED=false` turns publishing off completely.
+- A draft is published at most once. One attempt only, no automatic retry, and
+  the post ID is stored before the job completes.
+- A draft needs approval with a rights confirmation before publishing. Failed
+  editorial checks need an explicit override with a written reason.
+- Publishing requires a connected Blogger account that matches the registered
+  website.
+- Google scopes are read-only for data: `blogger` (used for the read-only
+  import, connection test and the single manual publish call),
+  `webmasters.readonly` and `analytics.readonly`. Sync jobs only read reports
+  and write local tables.
 - No paid traffic, traffic exchanges, click incentives or artificial ad activity.
 - OAuth tokens are encrypted with AES-256-GCM before storage.
 - OAuth state is random, stored hashed, expires in 10 minutes and works once.
 - Session cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` in production.
 - Login attempts are rate limited.
 - The dashboard never receives OAuth tokens.
-- `AUTO_PUBLISH` is present for later phases but the app reports publishing as off.
+- `AUTO_PUBLISH` stays false and is not used to publish. The app always
+  reports automatic publishing as off.
 - Keyword research only reads stored Search Console query rows. No new Google
   scopes, APIs or redirect URIs are needed.
 - Competitor research fetches only public post lists (Blogger JSON feed,
@@ -207,9 +233,11 @@ traffic-booster/
   recorded spend in `ai_usage`. When the limit is reached, the call stops.
 - The AI API key stays on the server in `.env`. It is never sent to the
   dashboard, logged or stored in the database.
-- AI drafts are saved in the local `articles` table as drafts only. Nothing
-  is sent to Blogger. Draft HTML is cleaned of scripts, frames, forms and
-  event handlers before storage.
+- AI drafts are saved in the local `articles` table as drafts only. Draft
+  HTML is cleaned of scripts, frames, forms and event handlers before storage.
+  Nothing is sent to Blogger until a human publishes it.
+- Each publish attempt writes a row to `publish_log` with the result, post ID
+  and override reason.
 - A draft needs a human rights and accuracy confirmation before approval.
   Approval is a local state only.
 
@@ -248,6 +276,9 @@ words appear in a post title, labels or URL words.
    (`status: draft`, `rights_verified: 0`). The token cost goes to `ai_usage`.
 5. Open the draft, read the checks and the text. Approve only after you
    confirm accuracy and rights, or reject or delete it.
+6. Approved drafts show **Publish** in **AI drafts**. Click it to send one
+   live Blogger post. If a check failed, you must type a short override
+   reason first. Nothing is published without this click.
 
 The checks are simple rules: 600-3500 words, at least 2 H2 headings, a title
 of 20-120 characters with keyword words, a meta description of 50-160
@@ -270,5 +301,6 @@ overlap, not competitor traffic or rankings. Google requires an exact redirect
 URI match, so `APP_URL` in `.env` must equal the dashboard HTTPS domain. AI
 drafts are unverified text: facts, dates and claims need a human check before
 any use. Cost totals are local estimates from token usage and your configured
-prices, not provider invoices. Draft text lives only in this database and is
-not published anywhere.
+prices, not provider invoices. Draft text stays in this database until a human
+publishes it to Blogger. Published posts are live on your blog: review them in
+Blogger after publishing.

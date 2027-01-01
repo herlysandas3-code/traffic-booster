@@ -18,6 +18,9 @@ const {
 const {
   generateArticleDraft
 } = require("../services/ai/content.service");
+const {
+  publishArticle
+} = require("../services/blogger/publish.service");
 
 async function writeJobLog(job, agentName, message, context = {}) {
   await pool.query(
@@ -30,9 +33,11 @@ async function writeJobLog(job, agentName, message, context = {}) {
 
 /**
  * Handlers: test jobs, Google report and query syncs, the existing Blogger
- * content import, keyword analysis, competitor public post fetches and Phase 4
- * AI draft generation. AI drafts are saved as local draft rows only. No handler
- * creates, edits or publishes a Blogger post. AUTO_PUBLISH stays disabled.
+ * content import, keyword analysis, competitor public post fetches, Phase 4
+ * AI draft generation and Phase 5 manual Blogger publishing. AI drafts are
+ * saved as local draft rows only. The only handler that changes Blogger is
+ * "blogger.publish", and it runs only after a human approves a draft and
+ * clicks Publish. AUTO_PUBLISH stays disabled.
  */
 const handlers = {
   "system.noop": async (job) => {
@@ -123,6 +128,29 @@ const handlers = {
     return {
       message:
         "AI article draft generated and saved as a local draft. No website content was changed.",
+      ...result
+    };
+  },
+
+  "blogger.publish": async (job) => {
+    const result = await publishArticle({
+      siteId: job.payload.siteId,
+      articleId: job.payload.articleId,
+      jobId: job.id,
+      requestedBy: job.payload.requestedBy || null,
+      overrideChecks: Boolean(job.payload.overrideChecks),
+      overrideReason: job.payload.overrideReason || ""
+    });
+    await writeJobLog(
+      job,
+      "publisher",
+      result.overrideChecks
+        ? `Draft "${result.title}" published to Blogger with a check override (post ID ${result.bloggerPostId}).`
+        : `Draft "${result.title}" published to Blogger after approval (post ID ${result.bloggerPostId}).`,
+      result
+    );
+    return {
+      message: "Draft published to Blogger.",
       ...result
     };
   }

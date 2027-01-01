@@ -92,7 +92,9 @@ server.
 - [ ] `TOKEN_ENCRYPTION_KEY` is 32 random bytes and backed up securely.
 - [ ] `GOOGLE_CLIENT_SECRET` and database password are not in Git or chat.
 - [ ] `GOOGLE_REDIRECT_URI` matches Google Cloud exactly.
-- [ ] `AUTO_PUBLISH=false`.
+- [ ] `AUTO_PUBLISH=false` and `PUBLISHING_ENABLED=false` until you are ready
+  for manual publishing. Set `PUBLISHING_ENABLED=true` only when you want the
+  Publish button to work.
 - [ ] Dashboard is reachable only through HTTPS. If the host supports it,
   force HTTPS redirects at the subdomain level.
 - [ ] Cron runs every five minutes with the absolute Node 22 path.
@@ -116,9 +118,13 @@ Expected health response:
 {
   "success": true,
   "application": "Traffic Booster",
-  "version": "1.3.0",
-  "phase": 4,
+  "version": "1.4.0",
+  "phase": 5,
   "autoPublish": false,
+  "publishing": {
+    "enabled": false,
+    "mode": "manual"
+  },
   "status": "operational",
   "database": "connected"
 }
@@ -139,23 +145,29 @@ If an update breaks the site:
    `npm run build:dashboard`.
 5. Restart the application and verify `/api/health`.
 
-Database rollback is manual. Migrations 001, 002, 003 and 004 are additive (new
-tables and columns), so a code rollback normally keeps working with the same
-database. Back up the database before future schema changes.
+Database rollback is manual. Migrations 001, 002, 003, 004 and 005 are additive
+(new tables and columns), so a code rollback normally keeps working with the
+same database. Back up the database before future schema changes.
 
-## Phase 4 go-live boundary
+## Phase 5 go-live boundary
 
-It is safe to let people use the Phase 4 dashboard with these limits:
+It is safe to let people use the Phase 5 dashboard with these limits:
 
-- No automatic publishing.
+- No automatic publishing. The only way a post goes live is a human click on
+  **Publish** for one approved draft.
+- Publishing is off until `PUBLISHING_ENABLED=true` is set in `.env`.
+- A draft needs approval with a rights confirmation. Failed editorial checks
+  need an explicit override with a written reason (10+ characters).
+- Each publish uses one job attempt and the post ID is stored before the job
+  finishes. A draft can be published once.
 - AI is used for draft writing only, on a manual click, with a daily USD
   budget limit (`DAILY_AI_BUDGET_USD`) and one attempt per draft.
-- AI drafts stay in Traffic Booster and are never sent to Blogger.
 - Every draft runs editorial, duplicate and placeholder checks. A human must
   confirm accuracy and rights before approval.
 - No social accounts are connected.
 - No paid traffic services are connected.
-- Blogger, Search Console and Google Analytics 4 are connected read-only.
+- Blogger, Search Console and Google Analytics 4 sync stays read-only. The
+  only Blogger write is the manual publish call.
 - Sync jobs only read Google reports and write local MySQL tables.
 - The existing content import reads the Blogger post list only (no bodies, no
   images, no changes).
@@ -165,12 +177,10 @@ It is safe to let people use the Phase 4 dashboard with these limits:
   list, RSS feed or sitemap) of domains you add. It does not log in, scrape
   search results or change another site.
 
-Do not enable automatic publishing until a later phase adds publishing with
-source verification, editorial checks, rights checks, duplicate checks and a
-manual override. Traffic Booster still has no publishing switch that can be
-switched on.
+Keep automatic publishing off. Traffic Booster has no automatic publishing
+switch. The `PUBLISHING_ENABLED` value only enables the manual Publish button.
 
-## Phase 4 update quick reference
+## Phase 5 update quick reference
 
 On cPanel after pulling new code:
 
@@ -190,6 +200,10 @@ npm run db:migrate
 cloudlinux-selector restart --json --interpreter nodejs --app-root traffic-booster
 ```
 
-The cron worker also queues one Google sync per connected provider each day,
-and one keyword analysis per day when Search Console is connected. No cron
-command change is needed.
+The update script adds `PUBLISHING_ENABLED=false` when the key is missing.
+Set it to `true` in `.env` and restart the app when you want manual publishing.
+
+Phase 5 adds migration `005_blogger_publishing.sql`. No new npm package, Google
+API, scope, redirect URI or cron command is needed. The cron worker also queues
+one Google sync per connected provider each day, and one keyword analysis per
+day when Search Console is connected.

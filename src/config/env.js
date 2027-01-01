@@ -36,6 +36,9 @@ const schema = z.object({
     .min(1, "TOKEN_ENCRYPTION_KEY is required"),
 
   AUTO_PUBLISH: z.enum(["true", "false"]).default("false"),
+  // Phase 5 kill switch for manual publishing to Blogger. Automatic publishing
+  // is never available.
+  PUBLISHING_ENABLED: z.enum(["true", "false"]).default("false"),
   DAILY_AI_BUDGET_USD: z.coerce.number().min(0).default(1),
 
   // Phase 4: OpenAI-compatible AI provider (BytePlus ModelArk by default).
@@ -108,6 +111,7 @@ module.exports = {
   TOKEN_ENCRYPTION_KEY: decodeEncryptionKey(raw.TOKEN_ENCRYPTION_KEY),
 
   AUTO_PUBLISH: raw.AUTO_PUBLISH === "true",
+  PUBLISHING_ENABLED: raw.PUBLISHING_ENABLED === "true",
   DAILY_AI_BUDGET_USD: raw.DAILY_AI_BUDGET_USD,
 
   AI_API_KEY: raw.AI_API_KEY.trim(),

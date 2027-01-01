@@ -84,6 +84,7 @@ export type Overview = {
   };
   stats: {
     articles: number;
+    publishedArticles: number;
     pendingJobs: number;
     runningJobs: number;
     completedJobs: number;
@@ -98,6 +99,8 @@ export type Overview = {
   recentJobs: AutomationJob[];
   settings: {
     autoPublish: boolean;
+    publishingEnabled: boolean;
+    publishingMode: string;
     paidTraffic: boolean;
     targetCountries: string[];
     dailyAiBudgetUsd: number;
@@ -274,17 +277,34 @@ export type AiDraft = {
   rightsVerified: boolean;
   aiModel: string | null;
   costUsd: number;
+  publishStatus: string;
+  publishError: string | null;
+  publishedAt: string | null;
+  bloggerPostId: string | null;
+  bloggerUrl: string | null;
+  checksOverride: boolean;
   checks: AiDraftChecks;
   createdAt: string;
   updatedAt: string;
   contentHtml?: string;
 };
 
+export type PublishingStatus = {
+  enabled: boolean;
+  mode: string;
+  autoPublish: boolean;
+  minOverrideReasonLength: number;
+  bloggerConnected: boolean;
+  blogId: string | null;
+};
+
 export type ContentReport = {
   site: { id: number; name: string; websiteUrl: string } | null;
+  publishing: PublishingStatus;
   budget: AiBudget;
   usage: {
     totalDrafts: number;
+    publishedDrafts: number;
     totalCostUsd: number;
     todayRequests: number;
     todayCostUsd: number;

@@ -107,6 +107,7 @@ router.get(
     const [[counts]] = await pool.query(
       `SELECT
          (SELECT COUNT(*) FROM articles) AS articles,
+         (SELECT COUNT(*) FROM articles WHERE publish_status = 'published') AS published_articles,
          (SELECT COUNT(*) FROM automation_jobs WHERE status = 'pending') AS pending_jobs,
          (SELECT COUNT(*) FROM automation_jobs WHERE status = 'running') AS running_jobs,
          (SELECT COUNT(*) FROM automation_jobs WHERE status = 'completed') AS completed_jobs,
@@ -138,14 +139,15 @@ router.get(
     return sendSuccess(res, {
       application: {
         name: "Traffic Booster",
-        version: "1.3.0",
-        phase: 4
+        version: "1.4.0",
+        phase: 5
       },
       site,
       integration: bloggerIntegration,
       integrations,
       stats: {
         articles: Number(counts.articles || 0),
+        publishedArticles: Number(counts.published_articles || 0),
         pendingJobs: Number(counts.pending_jobs || 0),
         runningJobs: Number(counts.running_jobs || 0),
         completedJobs: Number(counts.completed_jobs || 0),
@@ -164,8 +166,12 @@ router.get(
       },
       recentJobs,
       settings: {
-        // Phase 4 never publishes automatically, regardless of environment.
+        // Phase 5 never publishes automatically, regardless of environment.
+        // Blogger publishing is manual only, after approval, checks and a
+        // human click. PUBLISHING_ENABLED is the kill switch.
         autoPublish: false,
+        publishingEnabled: env.PUBLISHING_ENABLED,
+        publishingMode: "manual",
         paidTraffic: false,
         targetCountries: TARGET_COUNTRIES,
         dailyAiBudgetUsd: env.DAILY_AI_BUDGET_USD,

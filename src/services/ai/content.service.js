@@ -547,8 +547,8 @@ async function generateArticleDraft({ siteId, opportunityId, jobId = null }) {
     `INSERT INTO articles
        (site_id, opportunity_id, keyword, intent, cluster, title, slug,
         content_html, meta_description, status, rights_verified, quality_score,
-        ai_model, word_count, checks, generation_cost_usd, source)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 0, ?, ?, ?, ?, ?, 'ai')`,
+        ai_model, word_count, checks, generation_cost_usd, source, labels)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 0, ?, ?, ?, ?, ?, 'ai', ?)`,
     [
       id,
       oppId,
@@ -563,7 +563,8 @@ async function generateArticleDraft({ siteId, opportunityId, jobId = null }) {
       result.model,
       checks.wordCount,
       JSON.stringify(checksPayload),
-      result.costUsd
+      result.costUsd,
+      JSON.stringify(parsed.labels || [])
     ]
   );
   const articleId = inserted.insertId;

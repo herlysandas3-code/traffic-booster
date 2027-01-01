@@ -68,6 +68,7 @@ if [ -f "$APP_DIR/.env" ]; then
     grep -qE "^$1=" "$APP_DIR/.env" || printf '%s=%s\n' "$1" "$2" >> "$APP_DIR/.env"
   }
   add_env AUTO_PUBLISH false
+  add_env PUBLISHING_ENABLED false
   add_env DAILY_AI_BUDGET_USD 1
   add_env AI_API_KEY ""
   add_env AI_API_BASE_URL "https://ark.ap-southeast.bytepluses.com/api/v3"
@@ -98,9 +99,10 @@ Update finished.
   Dashboard: https://${DOMAIN}
   Health:    https://${DOMAIN}/api/health
 
-Expected health values: "version":"1.3.0" and "phase":4.
+Expected health values: "version":"1.4.0" and "phase":5.
 
 AI drafts need AI_API_KEY and AI_MODEL in ${APP_DIR}/.env.
+Manual Blogger publishing needs PUBLISHING_ENABLED=true in ${APP_DIR}/.env.
 Add them there, then run this update script again (or restart the app).
 The cron worker needs no change.
 EOF
