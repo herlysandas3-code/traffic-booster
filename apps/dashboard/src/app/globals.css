@@ -1938,3 +1938,141 @@ select {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- Phase 4: AI content production ---------- */
+
+.drafts-panel {
+  margin-bottom: 18px;
+}
+
+.drafts-panel .panel-head {
+  align-items: center;
+}
+
+.check-badge {
+  display: inline-block;
+  margin-bottom: 3px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.check-badge.check-pass {
+  background: rgba(15, 138, 101, 0.12);
+  color: #0b6b4f;
+}
+
+.check-badge.check-fail {
+  background: rgba(180, 35, 24, 0.1);
+  color: #a1261b;
+}
+
+.draft-preview {
+  margin-top: 18px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fbfdfc;
+}
+
+.draft-preview-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.draft-preview-head h3 {
+  margin: 4px 0 6px;
+  font-size: 20px;
+  color: var(--ink);
+}
+
+.draft-meta {
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.check-list {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.check-list li {
+  display: grid;
+  gap: 2px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #ffffff;
+  font-size: 12px;
+}
+
+.check-list li strong {
+  font-size: 12px;
+}
+
+.check-list li.check-pass strong {
+  color: #0b6b4f;
+}
+
+.check-list li.check-fail strong {
+  color: #a1261b;
+}
+
+.check-list li span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.draft-body {
+  margin-top: 16px;
+  padding: 18px 20px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #ffffff;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--ink-soft);
+}
+
+.draft-body h2 {
+  margin: 18px 0 8px;
+  font-size: 18px;
+  color: var(--ink);
+}
+
+.draft-body h3 {
+  margin: 14px 0 6px;
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.draft-body p {
+  margin: 0 0 10px;
+}
+
+.draft-body ul,
+.draft-body ol {
+  margin: 0 0 10px;
+  padding-left: 20px;
+}
+
+@media (max-width: 760px) {
+  .draft-preview-head {
+    flex-direction: column;
+  }
+
+  .draft-preview {
+    padding: 14px;
+  }
+
+  .draft-body {
+    padding: 14px;
+  }
+}

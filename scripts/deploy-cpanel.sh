@@ -170,6 +170,11 @@ GOOGLE_REDIRECT_URI=https://${DOMAIN}/api/integrations/blogger/callback
 TOKEN_ENCRYPTION_KEY=${TOKEN_ENCRYPTION_KEY}
 AUTO_PUBLISH=false
 DAILY_AI_BUDGET_USD=1
+AI_API_KEY=
+AI_API_BASE_URL=https://ark.ap-southeast.bytepluses.com/api/v3
+AI_MODEL=
+AI_INPUT_PRICE_PER_MTOK=0.5
+AI_OUTPUT_PRICE_PER_MTOK=2.5
 EOF
   chmod 600 "$APP_DIR/.env"
 else

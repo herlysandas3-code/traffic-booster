@@ -138,8 +138,8 @@ router.get(
     return sendSuccess(res, {
       application: {
         name: "Traffic Booster",
-        version: "1.2.0",
-        phase: 3
+        version: "1.3.0",
+        phase: 4
       },
       site,
       integration: bloggerIntegration,
@@ -164,7 +164,7 @@ router.get(
       },
       recentJobs,
       settings: {
-        // Phase 3 never publishes automatically, regardless of environment.
+        // Phase 4 never publishes automatically, regardless of environment.
         autoPublish: false,
         paidTraffic: false,
         targetCountries: TARGET_COUNTRIES,

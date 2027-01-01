@@ -5,10 +5,13 @@ an admin dashboard, a MySQL schema, encrypted Google OAuth and a cPanel cron
 worker. Phase 2 added read-only Google Search Console and Google Analytics 4
 reports, an existing Blogger post inventory and country-level reporting.
 Phase 3 adds a keyword research engine: scored keyword opportunities, topic
-clusters, market gaps and competitor topic research.
+clusters, market gaps and competitor topic research. Phase 4 adds AI content
+production: original article drafts from keyword opportunities, with editorial
+checks, duplicate checks, a human rights review and a daily AI budget limit.
 
 **Traffic Booster never publishes, edits or deletes Blogger content yet.**
-Every Google call is read-only. Automatic publishing stays off.
+Every Google call is read-only. AI drafts stay in the local database.
+Automatic publishing stays off.
 
 - Express 5 API with security headers, request logging and API rate limits.
 - MySQL schema and repeatable migration runner.
@@ -42,9 +45,18 @@ Every Google call is read-only. Automatic publishing stays off.
   topics that match your content gaps.
 - Opportunity workflow status: new, planned, ignored or done. Status survives
   later analysis runs.
+- AI article drafts from one keyword opportunity, written through an
+  OpenAI-compatible chat completions API (BytePlus ModelArk by default).
+- Daily AI budget limit (`DAILY_AI_BUDGET_USD`) checked before every call.
+  Cost per draft is estimated from token usage and your configured prices.
+- Automated draft checks: word count, heading structure, title and keyword,
+  meta description, keyword coverage, duplicate title or repeated passages,
+  and placeholder or AI wording. Quality score is 0-100.
+- Local draft workflow: draft, approved or rejected, plus a human rights
+  confirmation. Deleting or approving a draft never touches Blogger.
 
-Later phases add AI content production, Blogger publishing, social
-distribution, Adsterra reporting and autonomous optimization.
+Later phases add Blogger publishing, social distribution, Adsterra reporting
+and autonomous optimization.
 
 ## Requirements
 
@@ -113,8 +125,9 @@ traffic-booster/
 │   ├── config/                    validated env and MySQL pool
 │   ├── database/migrations/       SQL schema
 │   ├── middleware/                auth, rate limits, error handling
-│   ├── routes/                    health, auth, sites, integrations, google, analytics, research, jobs, overview
+│   ├── routes/                    health, auth, sites, integrations, google, analytics, research, content, jobs, overview
 │   ├── services/
+│   │   ├── ai/                    OpenAI-compatible client and draft service
 │   │   ├── blogger/               OAuth client and URL matching
 │   │   ├── google/                OAuth, Search Console and GA4 clients, sync service
 │   │   ├── research/              keyword rules, analysis service, competitor fetch
@@ -160,10 +173,15 @@ traffic-booster/
 | `POST` | `/api/research/competitors` | Yes | Add a competitor domain and queue a public post fetch. |
 | `POST` | `/api/research/competitors/:id/fetch` | Yes | Queue a fresh public post fetch. |
 | `DELETE` | `/api/research/competitors/:id` | Yes | Remove a competitor and its stored public posts. |
+| `GET` | `/api/content/drafts` | Yes | AI draft list with daily budget and usage. |
+| `GET` | `/api/content/drafts/:id` | Yes | One draft with full text and checks. |
+| `POST` | `/api/content/generate` | Yes | Queue an AI draft for one opportunity. |
+| `PATCH` | `/api/content/drafts/:id` | Yes | Set draft status: draft, approved or rejected. |
+| `DELETE` | `/api/content/drafts/:id` | Yes | Delete a local draft. |
 | `GET` | `/api/jobs` | Yes | Recent automation jobs. |
 | `POST` | `/api/jobs/test` | Yes | Queue a safe test job. |
 
-## Safety rules built into Phase 3
+## Safety rules built into Phase 4
 
 - No code path creates, edits, publishes or deletes a Blogger post.
 - Google scopes are read-only: `blogger`, `webmasters.readonly` and
@@ -176,13 +194,24 @@ traffic-booster/
 - The dashboard never receives OAuth tokens.
 - `AUTO_PUBLISH` is present for later phases but the app reports publishing as off.
 - Keyword research only reads stored Search Console query rows. No new Google
-  scopes, APIs or redirect URIs are needed for Phase 3.
+  scopes, APIs or redirect URIs are needed.
 - Competitor research fetches only public post lists (Blogger JSON feed,
   WordPress REST list, RSS feed or sitemap) with a short timeout and a size
   limit. It never logs in, scrapes search results or changes another site.
-- No AI provider and no paid data service is called in Phase 3. Scores come
-  from visible rules in `src/services/research/keyword-rules.js`.
+- Keyword scores come from visible rules in
+  `src/services/research/keyword-rules.js`, not from AI.
 - Opportunity status changes are local to the Traffic Booster database.
+- AI is called only when you click **Draft** on one opportunity. One job
+  writes one draft. No automatic mass generation, no retry on an AI call.
+- Before each AI call the app checks `DAILY_AI_BUDGET_USD` against today's
+  recorded spend in `ai_usage`. When the limit is reached, the call stops.
+- The AI API key stays on the server in `.env`. It is never sent to the
+  dashboard, logged or stored in the database.
+- AI drafts are saved in the local `articles` table as drafts only. Nothing
+  is sent to Blogger. Draft HTML is cleaned of scripts, frames, forms and
+  event handlers before storage.
+- A draft needs a human rights and accuracy confirmation before approval.
+  Approval is a local state only.
 
 ## Setup guides
 
@@ -208,10 +237,38 @@ commercial, transactional, navigational or unknown). A query matches an
 existing post when the ranking page is an imported post URL, or all query
 words appear in a post title, labels or URL words.
 
+## How AI drafts work
+
+1. Click **Draft** on a keyword opportunity in the dashboard.
+2. The job `content.generate` is queued with one attempt only.
+3. The cron worker checks the daily AI budget, builds a prompt from the
+   keyword, intent, cluster, related keywords and your existing post titles,
+   then calls the OpenAI-compatible endpoint.
+4. The response is cleaned, checked and saved as one row in `articles`
+   (`status: draft`, `rights_verified: 0`). The token cost goes to `ai_usage`.
+5. Open the draft, read the checks and the text. Approve only after you
+   confirm accuracy and rights, or reject or delete it.
+
+The checks are simple rules: 600-3500 words, at least 2 H2 headings, a title
+of 20-120 characters with keyword words, a meta description of 50-160
+characters, at least 80% keyword word coverage, no repeated title or repeated
+8-word passage from earlier drafts, and no placeholder or AI wording. Quality
+score = passed checks / all checks × 100. A failed check is a warning for the
+human reviewer, not a publishing gate.
+
+Cost is an estimate: `(input tokens × AI_INPUT_PRICE_PER_MTOK + output tokens
+× AI_OUTPUT_PRICE_PER_MTOK) / 1,000,000`. Set both price values from your
+provider pricing page. The budget guard adds a safety estimate for the next
+draft before each call.
+
 ## Important limits
 
-Phase 3 does not promise rankings, traffic, CPM or revenue. It shows real
+Phase 4 does not promise rankings, traffic, CPM or revenue. It shows real
 read-only data from Google Search Console and GA4 when those accounts are
 connected. Competitor data is limited to public post lists, so it shows topic
 overlap, not competitor traffic or rankings. Google requires an exact redirect
-URI match, so `APP_URL` in `.env` must equal the dashboard HTTPS domain.
+URI match, so `APP_URL` in `.env` must equal the dashboard HTTPS domain. AI
+drafts are unverified text: facts, dates and claims need a human check before
+any use. Cost totals are local estimates from token usage and your configured
+prices, not provider invoices. Draft text lives only in this database and is
+not published anywhere.

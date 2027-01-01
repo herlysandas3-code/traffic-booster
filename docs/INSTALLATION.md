@@ -1,4 +1,4 @@
-# Installation on cPanel (Phase 1 to Phase 3)
+# Installation on cPanel (Phase 1 to Phase 4)
 
 This guide targets Node.js 22, MySQL and cPanel Cron Jobs. Commands use these
 placeholders:
@@ -362,6 +362,75 @@ Mark each item only after checking it on the real server.
 - [ ] Existing Blogger posts and theme are unchanged.
 - [ ] Automatic publishing still shows `Off`.
 
+## 16. Phase 4 upgrade (existing Phase 3 install)
+
+In cPanel Terminal, activate the app's Node.js environment and update:
+
+```bash
+source /home/CPANEL_USER/nodevenv/traffic-booster/22/bin/activate
+cd /home/CPANEL_USER/traffic-booster
+git pull --ff-only
+npm --prefix apps/dashboard install
+npm run build:dashboard
+npm run db:migrate
+cloudlinux-selector restart --json --interpreter nodejs --app-root traffic-booster
+```
+
+Phase 4 adds AI article drafts. No new npm package, Google API, scope or
+redirect URI is needed. The migration `004_ai_content.sql` adds:
+
+- New columns on `articles` for the source opportunity, keyword, model,
+  word count, editorial checks and cost.
+- `ai_usage` for one row per AI call. It powers the daily USD budget limit.
+
+Add these values to `.env` in the app folder (never commit `.env`):
+
+```bash
+AI_API_KEY=YOUR_AI_PROVIDER_API_KEY
+AI_API_BASE_URL=https://ark.ap-southeast.bytepluses.com/api/v3
+AI_MODEL=YOUR_MODEL_ID
+AI_INPUT_PRICE_PER_MTOK=0.5
+AI_OUTPUT_PRICE_PER_MTOK=2.5
+DAILY_AI_BUDGET_USD=1
+```
+
+- `AI_API_BASE_URL` is an OpenAI-compatible chat completions base URL. The
+  default works with BytePlus ModelArk (region `ap-southeast-1`).
+- `AI_MODEL` is the model ID from the provider console. Copy it exactly.
+- The two price values are USD per million tokens from the provider pricing
+  page. The app uses them only to estimate each draft cost and to enforce
+  `DAILY_AI_BUDGET_USD`. They are not billing.
+- `DAILY_AI_BUDGET_USD=0` disables AI drafts. If `AI_API_KEY` or `AI_MODEL`
+  is empty, the app still starts and the dashboard says AI is not configured.
+
+Restart the app after you change `.env`. Then click **Draft** on a keyword
+opportunity in **Keyword opportunities**. The cron worker runs the job within
+five minutes and saves the draft in **AI drafts**. Nothing is sent to Blogger.
+
+Back up the database before the migration.
+
+## 17. Phase 4 acceptance checks
+
+Mark each item only after checking it on the real server.
+
+- [ ] `npm run db:migrate` applied `004_ai_content.sql`.
+- [ ] `/api/health` reports `version: 1.3.0` and `phase: 4`.
+- [ ] The dashboard shows **Phase 4**, the **AI drafts** section and the
+  **Draft** button on opportunity rows.
+- [ ] With `AI_API_KEY` and `AI_MODEL` set, the AI drafts panel shows the
+  provider, model and daily budget (not the "not configured" notice).
+- [ ] With a missing key or model, the app still starts and the panel shows
+  **AI content is not configured yet**.
+- [ ] Click **Draft** on one opportunity. After the cron worker runs, the
+  `content.generate` job is `Completed` and one draft row appears.
+- [ ] **Open** shows the title, meta description, check list and article text.
+- [ ] Drafts, spent today and remaining budget update after the draft.
+- [ ] When spent today reaches `DAILY_AI_BUDGET_USD`, a new **Draft** click is
+  refused with a budget message.
+- [ ] **Approve**, **Reject** and **Delete** update the local draft only.
+- [ ] Existing Blogger posts and theme are unchanged.
+- [ ] Automatic publishing still shows `Off`.
+
 ## Troubleshooting
 
 | Symptom | Check |
@@ -381,3 +450,8 @@ Mark each item only after checking it on the real server.
 | `Run analysis` says Search Console is not connected | Keyword research reads stored Search Console query rows only. | Connect Search Console in **Google integrations** first. |
 | Content gap type never appears | No posts imported yet, so the engine cannot compare queries with your content. | Click **Import existing posts** in **Content inventory**, wait for the cron worker, then run the analysis again. |
 | Competitor fetch job fails | The domain returned no Blogger feed, WordPress REST list, RSS feed or sitemap, or it timed out. | Check the domain in a browser, confirm it publishes one of those public post lists, then click **Fetch now**. The error text is shown on the competitor row. |
+| Draft click says AI is not configured | `AI_API_KEY` or `AI_MODEL` is empty in `.env`, or the app was not restarted. | Set both values in `/home/CPANEL_USER/traffic-booster/.env`, then restart the Node app. |
+| `content.generate` job fails | The AI provider returned an error, the model ID is wrong, the key has no credit, or the daily budget is reached. | Open the job error text in **Job queue**. Check the key and model ID in the provider console, and check `DAILY_AI_BUDGET_USD` and spent today in **AI drafts**. |
+| Draft click says the daily AI budget is reached | Spent today plus one draft estimate is above `DAILY_AI_BUDGET_USD`. | Wait for the next UTC day or raise `DAILY_AI_BUDGET_USD` in `.env` and restart. |
+| A draft check fails | The automated rule found a weak point, for example under 600 words, a missing keyword in the title, or a repeated title. | Open the draft and read the check detail. Reject it and click Draft on the opportunity again, or edit the draft by hand. A human must always confirm accuracy and rights. |
+| Draft preview shows raw tags | The AI response did not use the allowed HTML tags. | Reject the draft. The preview shows the stored HTML text; no content is published. |

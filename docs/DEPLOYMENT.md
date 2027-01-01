@@ -101,8 +101,8 @@ Expected health response:
 {
   "success": true,
   "application": "Traffic Booster",
-  "version": "1.2.0",
-  "phase": 3,
+  "version": "1.3.0",
+  "phase": 4,
   "autoPublish": false,
   "status": "operational",
   "database": "connected"
@@ -124,16 +124,20 @@ If an update breaks the site:
    `npm run build:dashboard`.
 5. Restart the application and verify `/api/health`.
 
-Database rollback is manual. Migrations 001, 002 and 003 are additive (new
+Database rollback is manual. Migrations 001, 002, 003 and 004 are additive (new
 tables and columns), so a code rollback normally keeps working with the same
 database. Back up the database before future schema changes.
 
-## Phase 3 go-live boundary
+## Phase 4 go-live boundary
 
-It is safe to let people use the Phase 3 dashboard with these limits:
+It is safe to let people use the Phase 4 dashboard with these limits:
 
 - No automatic publishing.
-- No AI provider keys are used.
+- AI is used for draft writing only, on a manual click, with a daily USD
+  budget limit (`DAILY_AI_BUDGET_USD`) and one attempt per draft.
+- AI drafts stay in Traffic Booster and are never sent to Blogger.
+- Every draft runs editorial, duplicate and placeholder checks. A human must
+  confirm accuracy and rights before approval.
 - No social accounts are connected.
 - No paid traffic services are connected.
 - Blogger, Search Console and Google Analytics 4 are connected read-only.
@@ -145,14 +149,13 @@ It is safe to let people use the Phase 3 dashboard with these limits:
 - Competitor research reads public post lists (Blogger feed, WordPress REST
   list, RSS feed or sitemap) of domains you add. It does not log in, scrape
   search results or change another site.
-- No AI provider and no paid data service is used.
 
-Do not enable automatic publishing until later phases add source
-verification, editorial checks, rights checks, duplicate checks and a manual
-override. Traffic Booster has no publishing switch that can be turned on by
-accident.
+Do not enable automatic publishing until a later phase adds publishing with
+source verification, editorial checks, rights checks, duplicate checks and a
+manual override. Traffic Booster still has no publishing switch that can be
+switched on.
 
-## Phase 3 update quick reference
+## Phase 4 update quick reference
 
 On cPanel after pulling new code:
 

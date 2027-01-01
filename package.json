@@ -1,8 +1,8 @@
 {
   "name": "traffic-booster",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
-  "description": "Traffic Booster - organic website growth system (Phase 3: research engine)",
+  "description": "Traffic Booster - organic website growth system (Phase 4: AI content production)",
   "main": "app.js",
   "scripts": {
     "start": "node app.js",

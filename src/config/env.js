@@ -36,7 +36,17 @@ const schema = z.object({
     .min(1, "TOKEN_ENCRYPTION_KEY is required"),
 
   AUTO_PUBLISH: z.enum(["true", "false"]).default("false"),
-  DAILY_AI_BUDGET_USD: z.coerce.number().min(0).default(1)
+  DAILY_AI_BUDGET_USD: z.coerce.number().min(0).default(1),
+
+  // Phase 4: OpenAI-compatible AI provider (BytePlus ModelArk by default).
+  AI_API_KEY: z.string().optional().default(""),
+  AI_API_BASE_URL: z
+    .string()
+    .url()
+    .default("https://ark.ap-southeast.bytepluses.com/api/v3"),
+  AI_MODEL: z.string().optional().default(""),
+  AI_INPUT_PRICE_PER_MTOK: z.coerce.number().min(0).default(0.5),
+  AI_OUTPUT_PRICE_PER_MTOK: z.coerce.number().min(0).default(2.5)
 });
 
 const parsed = schema.safeParse(process.env);
@@ -98,5 +108,11 @@ module.exports = {
   TOKEN_ENCRYPTION_KEY: decodeEncryptionKey(raw.TOKEN_ENCRYPTION_KEY),
 
   AUTO_PUBLISH: raw.AUTO_PUBLISH === "true",
-  DAILY_AI_BUDGET_USD: raw.DAILY_AI_BUDGET_USD
+  DAILY_AI_BUDGET_USD: raw.DAILY_AI_BUDGET_USD,
+
+  AI_API_KEY: raw.AI_API_KEY.trim(),
+  AI_API_BASE_URL: raw.AI_API_BASE_URL.replace(/\/+$/, ""),
+  AI_MODEL: raw.AI_MODEL.trim(),
+  AI_INPUT_PRICE_PER_MTOK: raw.AI_INPUT_PRICE_PER_MTOK,
+  AI_OUTPUT_PRICE_PER_MTOK: raw.AI_OUTPUT_PRICE_PER_MTOK
 };

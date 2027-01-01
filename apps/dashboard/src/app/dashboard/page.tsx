@@ -10,7 +10,9 @@ import { useRouter } from "next/navigation";
 import BrandMark from "@/components/BrandMark";
 import { api, API_BASE, ApiError } from "@/lib/api";
 import type {
+  AiDraft,
   AnalyticsReport,
+  ContentReport,
   CountryRow,
   Overview,
   ResearchReport,
@@ -177,6 +179,16 @@ function opportunityStatusClass(status: string): string {
   return "job-status-pending";
 }
 
+function draftStatusClass(status: string): string {
+  if (status === "approved") {
+    return "job-status-completed";
+  }
+  if (status === "rejected") {
+    return "job-status-failed";
+  }
+  return "job-status-pending";
+}
+
 export default function DashboardPage() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
@@ -187,6 +199,8 @@ export default function DashboardPage() {
   const [researchType, setResearchType] = useState("all");
   const [researchCountry, setResearchCountry] = useState("all");
   const [researchStatus, setResearchStatus] = useState("active");
+  const [content, setContent] = useState<ContentReport | null>(null);
+  const [openDraft, setOpenDraft] = useState<AiDraft | null>(null);
   const [competitorDomain, setCompetitorDomain] = useState("");
   const [competitorLabel, setCompetitorLabel] = useState("");
   const [addingCompetitor, setAddingCompetitor] = useState(false);
@@ -215,6 +229,11 @@ export default function DashboardPage() {
       `/api/analytics/report?days=${days}`
     );
     setReport(result);
+  }, []);
+
+  const loadContent = useCallback(async () => {
+    const result = await api<ContentReport>("/api/content/drafts");
+    setContent(result);
   }, []);
 
   const loadResearch = useCallback(
@@ -301,15 +320,18 @@ export default function DashboardPage() {
           return;
         }
         setUser(me.user);
-        const [overview, analytics, researchReport] = await Promise.all([
-          api<Overview>("/api/overview"),
-          api<AnalyticsReport>("/api/analytics/report?days=28"),
-          api<ResearchReport>("/api/research/report?status=active")
-        ]);
+        const [overview, analytics, researchReport, contentReport] =
+          await Promise.all([
+            api<Overview>("/api/overview"),
+            api<AnalyticsReport>("/api/analytics/report?days=28"),
+            api<ResearchReport>("/api/research/report?status=active"),
+            api<ContentReport>("/api/content/drafts")
+          ]);
         if (active) {
           setData(overview);
           setReport(analytics);
           setResearch(researchReport);
+          setContent(contentReport);
         }
       } catch (caught) {
         if (caught instanceof ApiError && caught.status === 401) {
@@ -343,6 +365,7 @@ export default function DashboardPage() {
       await loadOverview();
       await loadReport(reportDays);
       await loadResearch();
+      await loadContent();
       setNotice({ tone: "info", text: "Dashboard data refreshed." });
     } catch (caught) {
       setError(
@@ -665,6 +688,121 @@ export default function DashboardPage() {
     }
   }
 
+  async function handleGenerateDraft(opportunityId: number) {
+    setBusy(`draft-${opportunityId}`);
+    setNotice(null);
+    try {
+      const result = await api<{ message?: string }>("/api/content/generate", {
+        method: "POST",
+        body: JSON.stringify({ opportunityId })
+      });
+      setNotice({
+        tone: "info",
+        text: result.message || "AI draft queued."
+      });
+      await loadContent();
+    } catch (caught) {
+      setNotice({
+        tone: "error",
+        text:
+          caught instanceof ApiError
+            ? caught.message
+            : "The AI draft could not be queued."
+      });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleOpenDraft(draftId: number) {
+    setBusy(`open-${draftId}`);
+    setNotice(null);
+    try {
+      const result = await api<{ draft: AiDraft }>(
+        `/api/content/drafts/${draftId}`
+      );
+      setOpenDraft(result.draft);
+    } catch (caught) {
+      setNotice({
+        tone: "error",
+        text:
+          caught instanceof ApiError
+            ? caught.message
+            : "The draft could not be loaded."
+      });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleDraftStatus(draftId: number, status: string) {
+    setBusy(`draftrow-${draftId}`);
+    setNotice(null);
+    try {
+      const result = await api<{ message?: string }>(
+        `/api/content/drafts/${draftId}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify(
+            status === "approved"
+              ? { status, rightsVerified: true }
+              : { status }
+          )
+        }
+      );
+      setNotice({
+        tone: "info",
+        text: result.message || "Draft updated."
+      });
+      await loadContent();
+      if (openDraft && openDraft.id === draftId) {
+        const refreshed = await api<{ draft: AiDraft }>(
+          `/api/content/drafts/${draftId}`
+        );
+        setOpenDraft(refreshed.draft);
+      }
+    } catch (caught) {
+      setNotice({
+        tone: "error",
+        text:
+          caught instanceof ApiError
+            ? caught.message
+            : "The draft could not be updated."
+      });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleDeleteDraft(draftId: number) {
+    setBusy(`draftrow-${draftId}`);
+    setNotice(null);
+    try {
+      const result = await api<{ message?: string }>(
+        `/api/content/drafts/${draftId}`,
+        { method: "DELETE" }
+      );
+      setNotice({
+        tone: "info",
+        text: result.message || "Draft deleted."
+      });
+      if (openDraft && openDraft.id === draftId) {
+        setOpenDraft(null);
+      }
+      await loadContent();
+    } catch (caught) {
+      setNotice({
+        tone: "error",
+        text:
+          caught instanceof ApiError
+            ? caught.message
+            : "The draft could not be deleted."
+      });
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function handleLogout() {
     try {
       await api("/api/auth/logout", { method: "POST" });
@@ -756,6 +894,9 @@ export default function DashboardPage() {
           <a className="side-link" href="#competitors">
             Competitors
           </a>
+          <a className="side-link" href="#drafts">
+            AI drafts
+          </a>
           <a className="side-link" href="#google">
             Google integrations
           </a>
@@ -776,10 +917,10 @@ export default function DashboardPage() {
         <div className="sidebar-foot">
           <div className="phase-box">
             <span>Current phase</span>
-            <strong>Phase 3 &middot; Research engine</strong>
+            <strong>Phase 4 &middot; AI content production</strong>
             <p>
-              Keyword opportunities, topic clusters, market gaps and
-              competitor topics from real Search Console data.
+              Keyword opportunities become original article drafts with
+              editorial checks and a daily AI budget. Nothing is published.
             </p>
           </div>
 
@@ -1316,6 +1457,18 @@ export default function DashboardPage() {
                           </td>
                           <td>
                             <span className="inline-actions">
+                              {item.status !== "ignored" ? (
+                                <button
+                                  className="mini-button"
+                                  type="button"
+                                  onClick={() => handleGenerateDraft(item.id)}
+                                  disabled={busy === `draft-${item.id}`}
+                                >
+                                  {busy === `draft-${item.id}`
+                                    ? "Queuing..."
+                                    : "Draft"}
+                                </button>
+                              ) : null}
                               {item.status !== "planned" ? (
                                 <button
                                   className="mini-button"
@@ -1635,6 +1788,267 @@ export default function DashboardPage() {
             a content gap in your inventory. Run the analysis again after adding
             a competitor.
           </p>
+        </section>
+
+        <section className="panel drafts-panel" id="drafts">
+          <div className="panel-head">
+            <div>
+              <p className="eyebrow eyebrow-dark">AI content production</p>
+              <h2>AI drafts</h2>
+            </div>
+            <div className="button-row">
+              <button
+                className="button button-ghost"
+                type="button"
+                onClick={handleRefresh}
+                disabled={refreshing}
+              >
+                {refreshing ? "Refreshing..." : "Refresh"}
+              </button>
+            </div>
+          </div>
+
+          <p className="panel-copy">
+            Click <strong>Draft</strong> on a keyword opportunity to queue one
+            original article draft. The cron worker writes it with the
+            configured AI provider, runs editorial, duplicate and rights
+            checks, and saves it here as a local draft. Nothing is sent to
+            Blogger. Every call is limited by the daily AI budget.
+          </p>
+
+          {!content ? (
+            <p className="panel-copy">AI draft data is loading...</p>
+          ) : (
+            <>
+              <dl className="detail-list content-summary">
+                <div>
+                  <dt>Drafts</dt>
+                  <dd>{formatNumber(content.usage.totalDrafts)}</dd>
+                </div>
+                <div>
+                  <dt>Daily budget</dt>
+                  <dd>${content.budget.dailyBudgetUsd.toFixed(2)}</dd>
+                </div>
+                <div>
+                  <dt>Spent today</dt>
+                  <dd>${content.budget.spentTodayUsd.toFixed(4)}</dd>
+                </div>
+                <div>
+                  <dt>Remaining today</dt>
+                  <dd>${content.budget.remainingUsd.toFixed(4)}</dd>
+                </div>
+              </dl>
+
+              {!content.budget.configured ? (
+                <div className="setup-callout">
+                  <strong>AI content is not configured yet</strong>
+                  <p>
+                    Add <code>AI_API_KEY</code> and <code>AI_MODEL</code> to the
+                    server <code>.env</code>, then restart the app. Optional:{" "}
+                    <code>AI_API_BASE_URL</code>,{" "}
+                    <code>AI_INPUT_PRICE_PER_MTOK</code> and{" "}
+                    <code>AI_OUTPUT_PRICE_PER_MTOK</code>.
+                  </p>
+                  <p>
+                    Provider: {content.budget.provider}
+                    {content.budget.baseHost
+                      ? ` at ${content.budget.baseHost}`
+                      : ""}
+                    . Estimated cost per draft: $
+                    {content.budget.estimatedDraftCostUsd.toFixed(4)}.
+                  </p>
+                </div>
+              ) : (
+                <p className="panel-note">
+                  Provider: {content.budget.provider} at{" "}
+                  {content.budget.baseHost}, model{" "}
+                  <code>{content.budget.model}</code>. Estimated cost per draft:
+                  ${content.budget.estimatedDraftCostUsd.toFixed(4)}. Today:{" "}
+                  {formatNumber(content.usage.todayRequests)} call(s), $
+                  {content.budget.spentTodayUsd.toFixed(4)} used.
+                </p>
+              )}
+
+              <div className="table-wrap">
+                <table className="job-table">
+                  <thead>
+                    <tr>
+                      <th>Draft</th>
+                      <th>Keyword</th>
+                      <th>Status</th>
+                      <th>Words</th>
+                      <th>Checks</th>
+                      <th>Cost</th>
+                      <th>Created</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {content.drafts.length === 0 ? (
+                      <tr>
+                        <td className="empty-cell" colSpan={8}>
+                          No drafts yet. Click Draft on a keyword opportunity,
+                          wait for the cron worker, then refresh.
+                        </td>
+                      </tr>
+                    ) : (
+                      content.drafts.map((draft) => (
+                        <tr key={draft.id}>
+                          <td>
+                            <span className="opportunity-keyword">
+                              <strong>{draft.title}</strong>
+                              <span className="opportunity-reasons">
+                                #{draft.id}
+                                {draft.rightsVerified
+                                  ? " · rights confirmed"
+                                  : " · rights not confirmed"}
+                              </span>
+                            </span>
+                          </td>
+                          <td>{draft.keyword || "—"}</td>
+                          <td>
+                            <span
+                              className={`job-status ${draftStatusClass(
+                                draft.status
+                              )}`}
+                            >
+                              {formatJobStatus(draft.status)}
+                            </span>
+                          </td>
+                          <td>{formatNumber(draft.wordCount)}</td>
+                          <td>
+                            <span
+                              className={`check-badge ${
+                                draft.checks.passed
+                                  ? "check-pass"
+                                  : "check-fail"
+                              }`}
+                            >
+                              {draft.checks.passedCount}/{draft.checks.total}
+                              {" "}
+                              passed
+                            </span>
+                            <span className="opportunity-reasons">
+                              Quality {formatScore(draft.qualityScore)}/100
+                            </span>
+                          </td>
+                          <td>${draft.costUsd.toFixed(4)}</td>
+                          <td>{formatDate(draft.createdAt)}</td>
+                          <td>
+                            <span className="inline-actions">
+                              <button
+                                className="mini-button"
+                                type="button"
+                                onClick={() => handleOpenDraft(draft.id)}
+                                disabled={busy === `open-${draft.id}`}
+                              >
+                                {busy === `open-${draft.id}`
+                                  ? "Opening..."
+                                  : "Open"}
+                              </button>
+                              {draft.status !== "approved" ? (
+                                <button
+                                  className="mini-button"
+                                  type="button"
+                                  onClick={() =>
+                                    handleDraftStatus(draft.id, "approved")
+                                  }
+                                  disabled={busy === `draftrow-${draft.id}`}
+                                  title="Confirm you checked accuracy and rights"
+                                >
+                                  Approve
+                                </button>
+                              ) : null}
+                              {draft.status !== "rejected" ? (
+                                <button
+                                  className="mini-button"
+                                  type="button"
+                                  onClick={() =>
+                                    handleDraftStatus(draft.id, "rejected")
+                                  }
+                                  disabled={busy === `draftrow-${draft.id}`}
+                                >
+                                  Reject
+                                </button>
+                              ) : null}
+                              <button
+                                className="mini-button"
+                                type="button"
+                                onClick={() => handleDeleteDraft(draft.id)}
+                                disabled={busy === `draftrow-${draft.id}`}
+                              >
+                                Delete
+                              </button>
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {openDraft ? (
+                <div className="draft-preview">
+                  <div className="draft-preview-head">
+                    <div>
+                      <p className="eyebrow eyebrow-dark">
+                        Draft #{openDraft.id} preview
+                      </p>
+                      <h3>{openDraft.title}</h3>
+                      <p className="panel-note">
+                        Keyword: {openDraft.keyword || "—"} · Model:{" "}
+                        {openDraft.aiModel || "—"} ·{" "}
+                        {formatNumber(openDraft.wordCount)} words · $
+                        {openDraft.costUsd.toFixed(4)}
+                      </p>
+                    </div>
+                    <button
+                      className="button button-ghost"
+                      type="button"
+                      onClick={() => setOpenDraft(null)}
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <p className="draft-meta">
+                    <strong>Meta description:</strong>{" "}
+                    {openDraft.metaDescription || "—"}
+                  </p>
+                  <ul className="check-list">
+                    {openDraft.checks.items.map((check) => (
+                      <li
+                        key={check.id}
+                        className={check.passed ? "check-pass" : "check-fail"}
+                      >
+                        <strong>
+                          {check.passed ? "Pass" : "Check"}: {check.label}
+                        </strong>
+                        <span>{check.detail}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="panel-note">
+                    {openDraft.checks.rightsNote ||
+                      "A human must confirm accuracy and rights before approval."}{" "}
+                    Preview only; nothing is published.
+                  </p>
+                  <div
+                    className="draft-body"
+                    dangerouslySetInnerHTML={{
+                      __html: openDraft.contentHtml || ""
+                    }}
+                  />
+                </div>
+              ) : null}
+
+              <p className="panel-note">
+                Approve means you checked accuracy and rights yourself. It is a
+                local review state only. Publishing to Blogger is not part of
+                Phase 4.
+              </p>
+            </>
+          )}
         </section>
 
         <section className="panel provider-panel" id="google">
@@ -2174,7 +2588,10 @@ export default function DashboardPage() {
               <li>
                 <div>
                   <strong>Automatic publishing</strong>
-                  <span>Drafts and publishing are not active in Phase 3.</span>
+                  <span>
+                    AI drafts stay in Traffic Booster. Publishing to Blogger is
+                    not active in Phase 4.
+                  </span>
                 </div>
                 <span className="value-chip value-chip-off">Off</span>
               </li>
@@ -2197,31 +2614,40 @@ export default function DashboardPage() {
                   <strong>Daily AI budget</strong>
                   <span>
                     Configured limit: ${data.settings.dailyAiBudgetUsd.toFixed(2)}.
-                    No AI provider is called yet. Phase 3 research uses simple
-                    rules, not AI.
+                    Each draft checks the budget first and stops when the limit
+                    is reached.
                   </span>
                 </div>
-                <span className="value-chip value-chip-off">Idle</span>
+                <span
+                  className={`value-chip ${
+                    data.settings.dailyAiBudgetUsd > 0
+                      ? ""
+                      : "value-chip-off"
+                  }`}
+                >
+                  ${data.settings.dailyAiBudgetUsd.toFixed(2)} / day
+                </span>
               </li>
               <li>
                 <div>
                   <strong>AI agents</strong>
                   <span>
-                    Keyword research runs on rules now. AI writing, publishing
-                    and distribution arrive in later phases.
+                    AI writes local drafts only, after you click Draft on one
+                    opportunity. Publishing and distribution arrive in later
+                    phases.
                   </span>
                 </div>
-                <span className="value-chip value-chip-off">Not active</span>
+                <span className="value-chip">Drafts only</span>
               </li>
             </ul>
 
             <div className="guardrail-note">
-              <strong>Phase 3 goal</strong>
+              <strong>Phase 4 goal</strong>
               <p>
-                Find keyword opportunities, topic clusters, market gaps and
-                competitor-only topics from real Search Console data and public
-                post lists. Nothing is published automatically, and no paid
-                traffic or AI provider is used.
+                Turn keyword opportunities into original, checked article
+                drafts inside the daily AI budget. A human reviews every draft.
+                Nothing is published automatically, and no paid traffic is
+                used.
               </p>
             </div>
           </section>
@@ -2254,12 +2680,13 @@ export default function DashboardPage() {
           </div>
 
           <p className="panel-copy">
-            The queue holds read-only jobs: safe <code>system.noop</code> tests,
-            Google report and query syncs, the existing post import, keyword
-            research analysis and competitor public post fetches. They change
-            no website content. The cPanel cron worker processes them within
-            five minutes and also queues a daily refresh and analysis for
-            connected Google providers.
+            The queue holds safe <code>system.noop</code> tests, Google report
+            and query syncs, the existing post import, keyword research
+            analysis, competitor public post fetches and AI draft generation.
+            AI drafts are saved locally only. No job creates, edits or publishes
+            Blogger content. The cPanel cron worker processes jobs within five
+            minutes and also queues a daily refresh and analysis for connected
+            Google providers.
           </p>
 
           <div className="table-wrap">

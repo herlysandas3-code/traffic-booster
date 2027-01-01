@@ -15,6 +15,9 @@ const { analyzeSite } = require("../services/research/research.service");
 const {
   fetchCompetitorPosts
 } = require("../services/research/competitor.service");
+const {
+  generateArticleDraft
+} = require("../services/ai/content.service");
 
 async function writeJobLog(job, agentName, message, context = {}) {
   await pool.query(
@@ -26,10 +29,10 @@ async function writeJobLog(job, agentName, message, context = {}) {
 }
 
 /**
- * Handlers are read-only in Phase 3: test jobs, Google report and query syncs,
- * the existing Blogger content import, keyword analysis and competitor public
- * post fetch. AI, content and publishing handlers arrive in later phases.
- * AUTO_PUBLISH stays disabled.
+ * Handlers: test jobs, Google report and query syncs, the existing Blogger
+ * content import, keyword analysis, competitor public post fetches and Phase 4
+ * AI draft generation. AI drafts are saved as local draft rows only. No handler
+ * creates, edits or publishes a Blogger post. AUTO_PUBLISH stays disabled.
  */
 const handlers = {
   "system.noop": async (job) => {
@@ -101,6 +104,25 @@ const handlers = {
     );
     return {
       message: `Competitor posts fetched for ${result.domain}.`,
+      ...result
+    };
+  },
+
+  "content.generate": async (job) => {
+    const result = await generateArticleDraft({
+      siteId: job.payload.siteId,
+      opportunityId: job.payload.opportunityId,
+      jobId: job.id
+    });
+    await writeJobLog(
+      job,
+      "content",
+      `AI draft generated for "${result.keyword}": "${result.title}" (${result.wordCount} words, ${result.checksPassed}/${result.checksTotal} checks passed, cost $${result.costUsd.toFixed(4)}). Saved as a local draft only. Nothing was published.`,
+      result
+    );
+    return {
+      message:
+        "AI article draft generated and saved as a local draft. No website content was changed.",
       ...result
     };
   }

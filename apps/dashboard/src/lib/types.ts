@@ -229,6 +229,69 @@ export type ResearchCompetitor = {
   gapTopics: CompetitorGapTopic[];
 };
 
+export type AiCheckItem = {
+  id: string;
+  label: string;
+  passed: boolean;
+  detail: string;
+};
+
+export type AiDraftChecks = {
+  passed: boolean;
+  total: number;
+  passedCount: number;
+  qualityScore: number;
+  rightsNote: string;
+  items: AiCheckItem[];
+};
+
+export type AiBudget = {
+  configured: boolean;
+  provider: string;
+  model: string | null;
+  baseHost: string;
+  pricing: {
+    inputPerMillionUsd: number;
+    outputPerMillionUsd: number;
+  };
+  dailyBudgetUsd: number;
+  spentTodayUsd: number;
+  remainingUsd: number;
+  estimatedDraftCostUsd: number;
+  todayRequests: number;
+};
+
+export type AiDraft = {
+  id: number;
+  opportunityId: number | null;
+  keyword: string | null;
+  title: string;
+  slug?: string | null;
+  status: string;
+  metaDescription: string;
+  wordCount: number;
+  qualityScore: number;
+  rightsVerified: boolean;
+  aiModel: string | null;
+  costUsd: number;
+  checks: AiDraftChecks;
+  createdAt: string;
+  updatedAt: string;
+  contentHtml?: string;
+};
+
+export type ContentReport = {
+  site: { id: number; name: string; websiteUrl: string } | null;
+  budget: AiBudget;
+  usage: {
+    totalDrafts: number;
+    totalCostUsd: number;
+    todayRequests: number;
+    todayCostUsd: number;
+  };
+  drafts: AiDraft[];
+};
+
 export type ResearchReport = {
   site: { id: number; name: string; websiteUrl: string } | null;
   window: { from: string; to: string; days: number };
