@@ -50,19 +50,34 @@ Follow [INSTALLATION.md](INSTALLATION.md) in order:
 
 ## Updating an existing deployment
 
-In cPanel Terminal:
+A push to GitHub does not change the server by itself. The server must pull
+the code, install dependencies, rebuild the dashboard, run database migrations
+and restart the app.
+
+One command in cPanel Terminal does all of these steps:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/herlysandas3-code/traffic-booster/main/scripts/update-cpanel.sh)
+```
+
+It is safe to run again. It keeps `.env` and the database, adds missing `.env`
+key names with empty or default values, and prints the health check.
+
+The same steps by hand:
 
 ```bash
 source /home/CPANEL_USER/nodevenv/traffic-booster/22/bin/activate
 cd /home/CPANEL_USER/traffic-booster
-git pull
-npm install
-npm --prefix apps/dashboard install
+git pull --ff-only
+npm ci --include=dev
+npm --prefix apps/dashboard ci --include=dev
+rm -rf apps/dashboard/out
 npm run build:dashboard
 npm run db:migrate
+cloudlinux-selector restart --json --interpreter nodejs --app-root traffic-booster
 ```
 
-Then click **Restart** in cPanel **Setup Node.js App**. Check
+You can also click **Restart** in cPanel **Setup Node.js App**. Check
 `https://YOUR-APP-DOMAIN/api/health` and sign in again.
 
 If `git pull` reports local changes, do not discard them. Inspect the files
@@ -158,6 +173,12 @@ switched on.
 ## Phase 4 update quick reference
 
 On cPanel after pulling new code:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/herlysandas3-code/traffic-booster/main/scripts/update-cpanel.sh)
+```
+
+Or by hand:
 
 ```bash
 source /home/CPANEL_USER/nodevenv/traffic-booster/22/bin/activate
